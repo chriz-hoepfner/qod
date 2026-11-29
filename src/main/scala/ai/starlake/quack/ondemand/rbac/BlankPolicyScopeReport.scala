@@ -36,7 +36,8 @@ object BlankPolicyScopeReport:
         p.roleId,
         "column policy",
         p.id,
-        RowPolicyDefinition.blankScopeFields(p.catalogName, p.schemaName, p.tableName)
+        RowPolicyDefinition.blankScopeFields(p.catalogName, p.schemaName, p.tableName) ++
+          Option.when(p.columnName == null || p.columnName.trim.isEmpty)("columnName")
       )
     ) ++
       rowPolicies.flatMap(p =>
