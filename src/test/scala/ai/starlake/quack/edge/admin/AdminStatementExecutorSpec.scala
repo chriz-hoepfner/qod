@@ -465,6 +465,75 @@ class AdminStatementExecutorSpec extends AnyFlatSpec with Matchers:
       "DROP ROW POLICY IF EXISTS ON tpch.main.orders FOR ROLE analyst"
     ).isRight shouldBe true
 
+  // DuckDB folds ASCII identifier case, and the node ORs every row policy whose names fold to the
+  // table's: a replace spelled in another case must rewrite the one policy, never add a second.
+  it should "replace and drop the policy whose names fold to the statement's" in:
+    val (sup, _, exec) = setup()
+    run(exec, sup, "CREATE ROLE analyst").isRight shouldBe true
+    run(
+      exec,
+      sup,
+      "CREATE ROW POLICY ON Tpch.Main.Orders FOR ROLE analyst USING (true)"
+    ).isRight shouldBe true
+    val role = sup.listRoles(tenantId(sup)).find(_.name == "analyst").get
+    run(
+      exec,
+      sup,
+      "CREATE ROW POLICY ON tpch.main.orders FOR ROLE analyst USING (1=1)"
+    ) match
+      case Left(RouterFailure.AlreadyExists(_)) => succeed
+      case other                                => fail(s"expected AlreadyExists, got $other")
+    run(
+      exec,
+      sup,
+      "CREATE OR REPLACE ROW POLICY ON tpch.main.orders FOR ROLE analyst USING (region = 'EU')"
+    ).isRight shouldBe true
+    sup
+      .listRowPoliciesByRole(role.id)
+      .unsafeRunSync()
+      .map(p => (p.catalogName, p.schemaName, p.tableName, p.predicateSql)) shouldBe List(
+      ("tpch", "main", "orders", "region = 'EU'")
+    )
+    run(exec, sup, "DROP ROW POLICY ON TPCH.MAIN.ORDERS FOR ROLE analyst").isRight shouldBe true
+    sup.listRowPoliciesByRole(role.id).unsafeRunSync() shouldBe empty
+
+  it should "treat a non-ASCII letter of another case as another table" in:
+    val (sup, _, exec) = setup()
+    run(exec, sup, "CREATE ROLE analyst").isRight shouldBe true
+    run(
+      exec,
+      sup,
+      "CREATE ROW POLICY ON c.main.\"Clés\" FOR ROLE analyst USING (true)"
+    ).isRight shouldBe true
+    run(
+      exec,
+      sup,
+      "CREATE ROW POLICY ON c.main.\"clÉs\" FOR ROLE analyst USING (region = 'EU')"
+    ).isRight shouldBe true
+    val role = sup.listRoles(tenantId(sup)).find(_.name == "analyst").get
+    sup.listRowPoliciesByRole(role.id).unsafeRunSync() should have size 2
+
+  it should "leave one policy when a replace meets several stored ones that fold alike" in:
+    val (sup, store, exec) = setup()
+    run(exec, sup, "CREATE ROLE analyst").isRight shouldBe true
+    val role = sup.listRoles(tenantId(sup)).find(_.name == "analyst").get
+    // Stored before writes folded names: both apply today, combined with OR.
+    store.insertRowPolicy(
+      ai.starlake.quack.ondemand.state.RoleRowPolicy("rp-a", role.id, "c", "S", "T", "true")
+    )
+    store.insertRowPolicy(
+      ai.starlake.quack.ondemand.state.RoleRowPolicy("rp-b", role.id, "c", "s", "t", "true")
+    )
+    run(
+      exec,
+      sup,
+      "CREATE OR REPLACE ROW POLICY ON c.s.T FOR ROLE analyst USING (region = 'EU')"
+    ).isRight shouldBe true
+    sup
+      .listRowPoliciesByRole(role.id)
+      .unsafeRunSync()
+      .map(p => (p.tableName, p.predicateSql)) shouldBe List(("T", "region = 'EU'"))
+
   it should "surface predicate-validator rejections as BadRequest" in:
     val (sup, _, exec) = setup()
     run(exec, sup, "CREATE ROLE analyst").isRight shouldBe true
@@ -498,6 +567,34 @@ class AdminStatementExecutorSpec extends AnyFlatSpec with Matchers:
       exec,
       sup,
       "DROP COLUMN POLICY ON tpch.main.customers COLUMN email FOR ROLE analyst"
+    ).isRight shouldBe true
+    sup.listColumnPoliciesByRole(role.id).unsafeRunSync() shouldBe empty
+
+  it should "replace and drop the policy whose names and column fold to the statement's" in:
+    val (sup, _, exec) = setup()
+    run(exec, sup, "CREATE ROLE analyst").isRight shouldBe true
+    run(
+      exec,
+      sup,
+      "CREATE COLUMN POLICY ON Tpch.Main.Customers COLUMN Email FOR ROLE analyst DENY"
+    ).isRight shouldBe true
+    run(
+      exec,
+      sup,
+      "CREATE OR REPLACE COLUMN POLICY ON tpch.main.customers COLUMN email FOR ROLE analyst " +
+        "MASK USING ('***')"
+    ).isRight shouldBe true
+    val role = sup.listRoles(tenantId(sup)).find(_.name == "analyst").get
+    sup
+      .listColumnPoliciesByRole(role.id)
+      .unsafeRunSync()
+      .map(p =>
+        (p.catalogName, p.schemaName, p.tableName, p.columnName, p.action, p.transformSql)
+      ) shouldBe List(("tpch", "main", "customers", "email", "mask", Some("'***'")))
+    run(
+      exec,
+      sup,
+      "DROP COLUMN POLICY ON TPCH.MAIN.CUSTOMERS COLUMN EMAIL FOR ROLE analyst"
     ).isRight shouldBe true
     sup.listColumnPoliciesByRole(role.id).unsafeRunSync() shouldBe empty
 

@@ -5109,10 +5109,71 @@ final class PoolSupervisor(
           )
         )
         .flatMap(policy => maskTypeError(policy).toLeft(policy))
-        .map { policy =>
-          val persisted = store.insertColumnPolicy(policy)
-          invalidateEffectiveCache()
-          persisted
+        .flatMap { policy =>
+          store.insertColumnPolicyIfScopeFree(policy).left.map(p => scopeTaken(p.id)).map {
+            persisted =>
+              invalidateEffectiveCache()
+              persisted
+          }
+        }
+    }
+  }
+
+  /** The refusal of a policy create whose names fold to those of the role's policy `existingId`
+    * ([[rbac.PolicyScope]]): the node would apply both, row policies combined with OR.
+    */
+  private def scopeTaken(existingId: String): SupervisorError =
+    SupervisorError.PolicyExists(
+      s"the role already holds policy $existingId on the same names as DuckDB binds them " +
+        s"(ASCII letters folded): update or delete $existingId instead"
+    )
+
+  /** [[updateColumnPolicy]] that also writes the policy's names as given, which must fold to the
+    * stored ones ([[rbac.PolicyScope]]): a `CREATE OR REPLACE` spelling the column in another ASCII
+    * case rewrites the one policy, spelled the new way.
+    */
+  def replaceColumnPolicy(
+      id: String,
+      catalogName: String,
+      schemaName: String,
+      tableName: String,
+      columnName: String,
+      action: String,
+      transformSql: Option[String]
+  ): IO[Either[SupervisorError, Unit]] = IO.blocking {
+    withCacheRecovery("replaceColumnPolicy") {
+      store
+        .getColumnPolicy(id)
+        .toRight(SupervisorError.NotFound(s"column policy $id not found"))
+        .flatMap { existing =>
+          val respelled = existing.copy(
+            catalogName = catalogName,
+            schemaName = schemaName,
+            tableName = tableName,
+            columnName = columnName,
+            action = action
+          )
+          builtinRoleError(existing.roleId)
+            .orElse(
+              Option.when(rbac.PolicyScope.of(respelled) != rbac.PolicyScope.of(existing))(
+                SupervisorError.InvalidArgument(s"column policy $id covers another column")
+              )
+            )
+            .toLeft(())
+            .flatMap { _ =>
+              ai.starlake.quack.edge.cls.ColumnPolicyDefinition
+                .validate(catalogName, schemaName, tableName, columnName, action, transformSql)
+                .left
+                .map(SupervisorError.InvalidArgument.apply)
+                .map(canonical => respelled.copy(transformSql = canonical))
+                .flatMap(policy => maskTypeError(policy).toLeft(policy))
+            }
+        }
+        .flatMap { policy =>
+          if store.replaceColumnPolicy(policy) then
+            invalidateEffectiveCache()
+            Right(())
+          else Left(SupervisorError.NotFound(s"column policy $id not found"))
         }
     }
   }
@@ -5202,9 +5263,52 @@ final class PoolSupervisor(
                 tableName = tableName,
                 predicateSql = canon
               )
-              val persisted = store.insertRowPolicy(p)
-              invalidateEffectiveCache()
-              Right(persisted)
+              store.insertRowPolicyIfScopeFree(p).left.map(e => scopeTaken(e.id)).map { persisted =>
+                invalidateEffectiveCache()
+                persisted
+              }
+    }
+  }
+
+  /** [[updateRowPolicy]] that also writes the policy's names as given, which must fold to the
+    * stored ones ([[rbac.PolicyScope]]): a `CREATE OR REPLACE` spelling the table in another ASCII
+    * case rewrites the one policy, spelled the new way.
+    */
+  def replaceRowPolicy(
+      id: String,
+      catalogName: String,
+      schemaName: String,
+      tableName: String,
+      predicateSql: String
+  ): IO[Either[SupervisorError, Unit]] = IO.blocking {
+    withCacheRecovery("replaceRowPolicy") {
+      store
+        .getRowPolicy(id)
+        .toRight(SupervisorError.NotFound(s"row policy $id not found"))
+        .flatMap { existing =>
+          val respelled =
+            existing.copy(catalogName = catalogName, schemaName = schemaName, tableName = tableName)
+          builtinRoleError(existing.roleId)
+            .orElse(
+              Option.when(rbac.PolicyScope.of(respelled) != rbac.PolicyScope.of(existing))(
+                SupervisorError.InvalidArgument(s"row policy $id covers another table")
+              )
+            )
+            .toLeft(())
+            .flatMap { _ =>
+              ai.starlake.quack.edge.rls.RowPredicateValidator.validate(predicateSql) match
+                case ai.starlake.quack.edge.rls.RowPredicateValidator.Invalid(reason) =>
+                  Left(SupervisorError.InvalidArgument(s"invalid predicateSql: $reason"))
+                case ai.starlake.quack.edge.rls.RowPredicateValidator.Valid(canon) =>
+                  Right(respelled.copy(predicateSql = canon))
+            }
+        }
+        .flatMap { policy =>
+          if store.replaceRowPolicy(policy) then
+            invalidateEffectiveCache()
+            Right(())
+          else Left(SupervisorError.NotFound(s"row policy $id not found"))
+        }
     }
   }
 
