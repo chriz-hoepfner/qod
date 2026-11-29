@@ -1,6 +1,6 @@
 # Java FlightSQL example
 
-A minimal Java client that runs SQL against the Query-on-Demand FlightSQL edge
+A minimal Java client that runs SQL against the Quack-on-Demand FlightSQL edge
 and prints the result.
 
 Java has the Arrow [Flight SQL JDBC driver](https://arrow.apache.org/docs/java/flight_sql_jdbc_driver.html),
@@ -56,15 +56,15 @@ the row count, latency, and a first-row preview for each:
 ```bash
 # all 22 queries
 QOD_HOST=127.0.0.1 mvn -q compile exec:java \
-  -Dqod.mainClass=ai.starlake.query.example.Tpch
+  -Dqod.mainClass=ai.starlake.quack.example.Tpch
 
 # just queries 1, 6 and 14 (by id)
 QOD_HOST=127.0.0.1 mvn -q compile exec:java \
-  -Dqod.mainClass=ai.starlake.query.example.Tpch -Dexec.args="1 6 14"
+  -Dqod.mainClass=ai.starlake.quack.example.Tpch -Dexec.args="1 6 14"
 ```
 
 Set `QOD_TPCH_SCHEMA` to target a different schema. The queries live in
-[`TpchQueries.java`](src/main/java/ai/starlake/query/example/TpchQueries.java).
+[`TpchQueries.java`](src/main/java/ai/starlake/quack/example/TpchQueries.java).
 
 ## Session state and statements without rows
 
@@ -121,7 +121,7 @@ command:
 
 ```powershell
 $env:QOD_HOST = "127.0.0.1"; mvn -q compile exec:java
-$env:QOD_HOST = "127.0.0.1"; mvn -q compile exec:java -Dqod.mainClass=ai.starlake.query.example.Tpch -Dexec.args="1 6 14"
+$env:QOD_HOST = "127.0.0.1"; mvn -q compile exec:java -Dqod.mainClass=ai.starlake.quack.example.Tpch -Dexec.args="1 6 14"
 ```
 
 In **Command Prompt** use `set NAME=value` (no spaces around `=`) joined with

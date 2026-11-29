@@ -18,7 +18,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# Mirrors ai.starlake.query.model.Names for a new name: 1..63 chars, leading
+# Mirrors ai.starlake.quack.model.Names for a new name: 1..63 chars, leading
 # letter, then letters, digits and single underscores, ending with a letter or a
 # digit. Kept in sync by test_composed_db_name_mirrors_the_server and
 # require_valid_name's tests.
@@ -98,7 +98,7 @@ def composed_db_name(tenant: str, suffix: str) -> str:
     return s if s.startswith(t + "_") else f"{t}_{s}"
 
 
-# Mirror of ai.starlake.query.model.TenantDb.DataPathForbiddenChars. After
+# Mirror of ai.starlake.quack.model.TenantDb.DataPathForbiddenChars. After
 # .as_posix() a backslash can no longer occur from a path separator, so a
 # backslash reaching here means the target's own name is genuinely hostile.
 _DATA_PATH_FORBIDDEN_CHARS = "'\";\\\n\r"
@@ -232,7 +232,7 @@ def _as_ducklake(display: str, data_path: str, db: str, object_store: dict) -> S
     """`--kind ducklake`: the target is a DuckLake DATA PATH (a local directory or a
     remote prefix) whose catalog tables live in Postgres, not loose parquet to view
     over. The metastore is left empty on purpose: PoolSupervisor fills it from
-    query-on-demand.defaultMetastore (the embedded Postgres, under `qod serve`) and
+    quack-on-demand.defaultMetastore (the embedded Postgres, under `qod serve`) and
     force-sets dbName to the composed name."""
     return ServeTarget(
         kind="ducklake",

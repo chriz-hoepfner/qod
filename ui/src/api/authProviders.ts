@@ -65,7 +65,7 @@ function valueOf(config: Record<string, string>, key: string): string {
 }
 
 // Two readers of these `qodstate_tenant.authConfig` keys
-// (src/main/scala/ai/starlake/query/edge/auth/):
+// (src/main/scala/ai/starlake/quack/edge/auth/):
 //  - console sign-in (OidcEndpointResolver; ManagementAuthModeResolver picks
 //    the login mode): issuerUrl + clientId + a client secret (the write-only
 //    value, or a superuser's clientSecretRef) + optional scopes, for every
@@ -74,7 +74,7 @@ function valueOf(config: Record<string, string>, key: string): string {
 //    provider's own fields (keycloak baseUrl + realm, azure tenantId, aws
 //    region + userPoolId). It reads no secret, and its override is
 //    all-or-nothing: with one of its fields missing it falls back to the
-//    global `query-flightsql.auth.<provider>.*` config from application.conf.
+//    global `quack-flightsql.auth.<provider>.*` config from application.conf.
 // Every field is therefore `optional`: a blank form is valid and means "use
 // the global client".
 export const PROVIDER_FIELDS: Record<AuthProvider, ProviderField[]> = {

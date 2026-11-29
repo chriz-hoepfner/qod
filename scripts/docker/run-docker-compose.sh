@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 #
-# Run the query-on-demand stack via docker compose.
+# Run the quack-on-demand stack via docker compose.
 #
 # One knob, QOD_VERSION, picks where the image comes from (same contract
 # as run-jar.sh):
 #   unset / <tag>     - `docker compose pull` the published image
-#                       starlakeai/query-on-demand:<tag>, then up. No git
+#                       starlakeai/quack-on-demand:<tag>, then up. No git
 #                       checkout, sbt, or node toolchain required.
 #   BUILD             - `docker compose up -d --build` against this repo's
 #                       Dockerfile, tagging the result
-#                       starlakeai/query-on-demand:local (same image name as
+#                       starlakeai/quack-on-demand:local (same image name as
 #                       the published one), so this script's wait/seed/
 #                       teardown paths are identical for both flows.
 #   LOCAL             - up with the :local image from a prior BUILD, no pull,
@@ -139,7 +139,7 @@ confirm_nuke() {
 }
 
 if [[ "$NUKE" == "1" ]]; then
-  confirm_nuke "query-on-demand" \
+  confirm_nuke "quack-on-demand" \
     "./pgdata (control plane + every tenant-db + Starflow metadata), ./ducklake, ./certs, ./seaweedfs, ./seaweedfs-config, ./starflow"
   echo "NUKE=1: tearing down any existing stack..."
   # `down` must enumerate every profile that could have services running;
@@ -174,9 +174,9 @@ fi
 # `:latest-snapshot` from the CI. Keeps the first-run UX smooth before
 # 0.1.0 ships.
 if [[ "$IMAGE_SOURCE" == "pull" ]] && [[ "$QOD_VERSION" == "latest" ]]; then
-  registry_image="starlakeai/query-on-demand"
+  registry_image="starlakeai/quack-on-demand"
   if ! docker manifest inspect "$registry_image:latest" >/dev/null 2>&1; then
-    echo "starlakeai/query-on-demand:latest not on Docker Hub yet; falling back to :latest-snapshot"
+    echo "starlakeai/quack-on-demand:latest not on Docker Hub yet; falling back to :latest-snapshot"
     QOD_VERSION="latest-snapshot"
   fi
 fi
@@ -467,16 +467,16 @@ case "$IMAGE_SOURCE" in
     docker compose --project-directory "$REPO_DIR" -f "$COMPOSE_FILE" ${COMPOSE_PROFILES[@]+"${COMPOSE_PROFILES[@]}"} up -d --build
     ;;
   local)
-    if docker image inspect "starlakeai/query-on-demand:$QOD_VERSION" >/dev/null 2>&1; then
-      echo "QOD_VERSION=LOCAL: reusing starlakeai/query-on-demand:$QOD_VERSION; starting stack..."
+    if docker image inspect "starlakeai/quack-on-demand:$QOD_VERSION" >/dev/null 2>&1; then
+      echo "QOD_VERSION=LOCAL: reusing starlakeai/quack-on-demand:$QOD_VERSION; starting stack..."
       docker compose --project-directory "$REPO_DIR" -f "$COMPOSE_FILE" ${COMPOSE_PROFILES[@]+"${COMPOSE_PROFILES[@]}"} up -d
     else
-      echo "QOD_VERSION=LOCAL: starlakeai/query-on-demand:$QOD_VERSION not found; building via 'up -d --build'..."
+      echo "QOD_VERSION=LOCAL: starlakeai/quack-on-demand:$QOD_VERSION not found; building via 'up -d --build'..."
       docker compose --project-directory "$REPO_DIR" -f "$COMPOSE_FILE" ${COMPOSE_PROFILES[@]+"${COMPOSE_PROFILES[@]}"} up -d --build
     fi
     ;;
   *)
-    echo "pulling starlakeai/query-on-demand:$QOD_VERSION + postgres:16-alpine..."
+    echo "pulling starlakeai/quack-on-demand:$QOD_VERSION + postgres:16-alpine..."
     if _has_profile starflow; then
       # The Starflow image is built locally (`up` builds it when missing):
       # pull every other service by name. `pull --ignore-buildable` would
@@ -692,7 +692,7 @@ scheme=$([[ "$tls" == "true" ]] && echo "grpc+tls" || echo "grpc")
 cat <<EOM
 
 stack is up:
-  image:      starlakeai/query-on-demand:$QOD_VERSION
+  image:      starlakeai/quack-on-demand:$QOD_VERSION
   REST + UI:  http://localhost:${MANAGER_PORT_EFFECTIVE}/ui/
   FlightSQL:  ${scheme}://localhost:${EDGE_PORT_EFFECTIVE}  (TLS=$tls)
   Postgres:   localhost:${PG_PORT_EFFECTIVE} (external)  /  postgres:5432 (internal)

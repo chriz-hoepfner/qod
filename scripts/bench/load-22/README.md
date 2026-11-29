@@ -1,7 +1,7 @@
 # TPC-H 22-query benchmark
 
 Times each of the 22 canonical TPC-H queries (Q1..Q22, standard spec
-parameter values) against the query-on-demand FlightSQL edge and writes a
+parameter values) against the quack-on-demand FlightSQL edge and writes a
 **CSV** plus an **HTML** report. The HTML chart plots query number on the
 X axis and median query duration (ms) on the Y axis.
 

@@ -55,7 +55,7 @@ jobs:
       - name: Developer stack, built from this checkout
         run: scripts/ci/one-image-checks.sh dev-stack BUILD
       - name: Image size
-        run: scripts/ci/one-image-checks.sh size starlakeai/query-on-demand:local
+        run: scripts/ci/one-image-checks.sh size starlakeai/quack-on-demand:local
       - name: Heap OOM, JAVA_OPTS set
         run: scripts/ci/one-image-checks.sh heap-oom set
       - name: Heap OOM, JAVA_OPTS unset
@@ -66,7 +66,7 @@ jobs:
         if: failure()
         run: |
           docker ps -a
-          docker logs --tail 200 query-on-demand 2>&1 | grep -v -i -E 'password|secret|token' || true
+          docker logs --tail 200 quack-on-demand 2>&1 | grep -v -i -E 'password|secret|token' || true
       - name: Tear down
         if: always()
         run: scripts/ci/one-image-checks.sh down
@@ -88,7 +88,7 @@ jobs:
         if: failure()
         run: |
           docker ps -a
-          docker logs --tail 200 query-on-demand 2>&1 | grep -v -i -E 'password|secret|token' || true
+          docker logs --tail 200 quack-on-demand 2>&1 | grep -v -i -E 'password|secret|token' || true
       - name: Tear down
         if: always()
         run: scripts/ci/one-image-checks.sh down

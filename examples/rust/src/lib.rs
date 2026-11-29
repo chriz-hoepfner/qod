@@ -1,4 +1,4 @@
-//! Reusable FlightSQL client for Query-on-Demand, over `arrow-flight` + `tonic`.
+//! Reusable FlightSQL client for Quack-on-Demand, over `arrow-flight` + `tonic`.
 //!
 //! Unlike Node (which has no first-party Flight SQL driver and must hand-roll the
 //! gRPC + Arrow plumbing), Rust has `arrow-flight`'s `FlightSqlServiceClient`, so
@@ -23,7 +23,7 @@ use tonic::transport::{Channel, ClientTlsConfig, Endpoint};
 
 pub mod tpch_queries;
 
-/// Connection settings for the Query-on-Demand FlightSQL edge.
+/// Connection settings for the Quack-on-Demand FlightSQL edge.
 #[derive(Clone, Debug)]
 pub struct QodConfig {
     pub host: String,

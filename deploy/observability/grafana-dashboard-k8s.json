@@ -2169,7 +2169,7 @@
   "refresh": "30s",
   "schemaVersion": 38,
   "tags": [
-    "query-on-demand",
+    "quack-on-demand",
     "observability"
   ],
   "templating": {

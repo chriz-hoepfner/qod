@@ -4,12 +4,12 @@ name: snapshot
 #   1. publish-jar   - assembly uber-jar -> Sonatype OSSRH snapshots
 #                      (https://s01.oss.sonatype.org/content/repositories/snapshots/ai/starlake/...)
 #   2. docker-build  - multi-arch Docker image (linux/amd64 + linux/arm64),
-#                      pushed by digest to Docker Hub `starlakeai/query-on-demand`.
+#                      pushed by digest to Docker Hub `starlakeai/quack-on-demand`.
 #                      Runs in a 2-platform matrix so each arch builds in
 #                      parallel; the merge job below stitches them into one
 #                      manifest list under the snapshot tag.
 #   3. docker-merge  - collects both digests, publishes the manifest list
-#                      as `starlakeai/query-on-demand:<version>` and
+#                      as `starlakeai/quack-on-demand:<version>` and
 #                      `:latest-snapshot`.
 #
 # Required repo secrets:
@@ -45,7 +45,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  REGISTRY_IMAGE: starlakeai/query-on-demand
+  REGISTRY_IMAGE: starlakeai/quack-on-demand
 
 jobs:
 
@@ -132,7 +132,7 @@ jobs:
         run: |
           set -euo pipefail
           version="${{ steps.extract-version.outputs.version }}"
-          src="distrib/query-on-demand-assembly-${version}.jar"
+          src="distrib/quack-on-demand-assembly-${version}.jar"
           if [[ ! -f "$src" ]]; then
             echo "::error::assembly jar missing at $src (publish should have built it)"
             exit 1
@@ -142,16 +142,16 @@ jobs:
           # `snapshot` tag is created once and left in place; assets are
           # clobbered per push (no delete/recreate: that would 404 anyone
           # downloading mid-publish).
-          cp "$src" query-on-demand-assembly-snapshot.jar
-          shasum -a 256 query-on-demand-assembly-snapshot.jar > query-on-demand-assembly-snapshot.jar.sha256
+          cp "$src" quack-on-demand-assembly-snapshot.jar
+          shasum -a 256 quack-on-demand-assembly-snapshot.jar > quack-on-demand-assembly-snapshot.jar.sha256
           printf '%s %s %s\n' "$version" "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > VERSION
           if ! gh release view snapshot >/dev/null 2>&1; then
             gh release create snapshot --prerelease --title "snapshot" \
               --notes "Rolling snapshot of main. Assets are overwritten on every push to main; see the VERSION asset for the exact version, commit, and build time. Consumed by QOD_VERSION=latest-snapshot."
           fi
           gh release upload snapshot --clobber \
-            query-on-demand-assembly-snapshot.jar \
-            query-on-demand-assembly-snapshot.jar.sha256 \
+            quack-on-demand-assembly-snapshot.jar \
+            quack-on-demand-assembly-snapshot.jar.sha256 \
             VERSION
 
   # -----------------------------------------------------------------------
@@ -203,10 +203,10 @@ jobs:
           labels: |
             org.opencontainers.image.vendor=starlakeai
             org.opencontainers.image.licenses=Apache-2.0
-            org.opencontainers.image.title=query-on-demand
+            org.opencontainers.image.title=quack-on-demand
             org.opencontainers.image.description=Auto-scaling DuckDB-Quack manager with FlightSQL edge.
-            org.opencontainers.image.url=https://github.com/starlake-ai/qod
-            org.opencontainers.image.source=https://github.com/starlake-ai/qod
+            org.opencontainers.image.url=https://github.com/starlake-ai/quack-on-demand
+            org.opencontainers.image.source=https://github.com/starlake-ai/quack-on-demand
             org.opencontainers.image.revision=${{ github.sha }}
 
       - name: Build + push by digest

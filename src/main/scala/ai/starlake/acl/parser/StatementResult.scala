@@ -3,7 +3,7 @@ package ai.starlake.acl.parser
 import ai.starlake.acl.model.{DenyReason, TableRef}
 
 /** Per-statement classification of how a table is touched. Collapsed to three values that line up
-  * with `ai.starlake.query.model.StatementKind` and with the production validator's grant check:
+  * with `ai.starlake.quack.model.StatementKind` and with the production validator's grant check:
   *
   *   - `Read` -- SELECT and any sub-query / CTE / USING source.
   *   - `Write` -- INSERT/UPDATE/DELETE/MERGE/UPSERT/TRUNCATE target.

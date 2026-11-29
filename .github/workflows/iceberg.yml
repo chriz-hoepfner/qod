@@ -20,79 +20,79 @@ on:
   push:
     branches: [main]
     paths:
-      - "src/main/scala/ai/starlake/query/ondemand/federation/**"
-      - "src/test/scala/ai/starlake/query/ondemand/federation/**"
-      - "src/main/scala/ai/starlake/query/ondemand/catalog/iceberg/**"
-      - "src/test/scala/ai/starlake/query/ondemand/federation/IcebergCatalogE2ESpec.scala"
-      - "src/main/scala/ai/starlake/query/edge/sql/**"
-      - "src/test/scala/ai/starlake/query/edge/sql/**"
-      - "src/main/scala/ai/starlake/query/edge/FlightSqlRouter.scala"
-      - "src/main/scala/ai/starlake/query/edge/PrepareStrategy.scala"
-      - "src/test/scala/ai/starlake/query/edge/FlightSqlRouterSpec.scala"
-      - "src/test/scala/ai/starlake/query/edge/PrepareStrategySpec.scala"
+      - "src/main/scala/ai/starlake/quack/ondemand/federation/**"
+      - "src/test/scala/ai/starlake/quack/ondemand/federation/**"
+      - "src/main/scala/ai/starlake/quack/ondemand/catalog/iceberg/**"
+      - "src/test/scala/ai/starlake/quack/ondemand/federation/IcebergCatalogE2ESpec.scala"
+      - "src/main/scala/ai/starlake/quack/edge/sql/**"
+      - "src/test/scala/ai/starlake/quack/edge/sql/**"
+      - "src/main/scala/ai/starlake/quack/edge/FlightSqlRouter.scala"
+      - "src/main/scala/ai/starlake/quack/edge/PrepareStrategy.scala"
+      - "src/test/scala/ai/starlake/quack/edge/FlightSqlRouterSpec.scala"
+      - "src/test/scala/ai/starlake/quack/edge/PrepareStrategySpec.scala"
       - "src/main/scala/ai/starlake/sql/**"
       - "src/test/scala/ai/starlake/sql/**"
-      - "src/main/scala/ai/starlake/query/route/StatementClassifier.scala"
-      - "src/test/scala/ai/starlake/query/route/StatementClassifierSpec.scala"
-      - "src/main/scala/ai/starlake/query/ondemand/api/**"
-      - "src/test/scala/ai/starlake/query/ondemand/api/**"
-      - "src/main/scala/ai/starlake/query/ondemand/manifest/**"
-      - "src/test/scala/ai/starlake/query/ondemand/manifest/**"
-      - "src/main/scala/ai/starlake/query/ondemand/state/FederatedSourceStore.scala"
-      - "src/test/scala/ai/starlake/query/ondemand/state/FederatedSourceStore*.scala"
-      - "src/main/scala/ai/starlake/query/boot/BootPreflight.scala"
-      - "src/test/scala/ai/starlake/query/boot/BootPreflightFederatedAliasesSpec.scala"
-      - "src/main/scala/ai/starlake/query/model/Federated*.scala"
-      - "src/test/scala/ai/starlake/query/model/FederatedAliasSpec.scala"
-      - "src/test/scala/ai/starlake/query/route/LocaleIndependenceSpec.scala"
-      - "src/main/scala/ai/starlake/query/model/Names.scala"
+      - "src/main/scala/ai/starlake/quack/route/StatementClassifier.scala"
+      - "src/test/scala/ai/starlake/quack/route/StatementClassifierSpec.scala"
+      - "src/main/scala/ai/starlake/quack/ondemand/api/**"
+      - "src/test/scala/ai/starlake/quack/ondemand/api/**"
+      - "src/main/scala/ai/starlake/quack/ondemand/manifest/**"
+      - "src/test/scala/ai/starlake/quack/ondemand/manifest/**"
+      - "src/main/scala/ai/starlake/quack/ondemand/state/FederatedSourceStore.scala"
+      - "src/test/scala/ai/starlake/quack/ondemand/state/FederatedSourceStore*.scala"
+      - "src/main/scala/ai/starlake/quack/boot/BootPreflight.scala"
+      - "src/test/scala/ai/starlake/quack/boot/BootPreflightFederatedAliasesSpec.scala"
+      - "src/main/scala/ai/starlake/quack/model/Federated*.scala"
+      - "src/test/scala/ai/starlake/quack/model/FederatedAliasSpec.scala"
+      - "src/test/scala/ai/starlake/quack/route/LocaleIndependenceSpec.scala"
+      - "src/main/scala/ai/starlake/quack/model/Names.scala"
       - "src/main/resources/db/changelog/**"
       - "scripts/fixtures/iceberg-fixture.yml"
       - ".github/workflows/iceberg.yml"
       # The quack client's attach-time catalog sync must stay within what the metadata filter
       # rewrites (#114): the pin spec, the two lists it compares, and the vendored client.
-      - "src/test/scala/ai/starlake/query/edge/meta/QuackClientSyncFunctionsSpec.scala"
+      - "src/test/scala/ai/starlake/quack/edge/meta/QuackClientSyncFunctionsSpec.scala"
       - "src/test/scala/ai/starlake/acl/parser/DuckDbSystemViewsSpec.scala"
       - "src/main/scala/ai/starlake/acl/parser/TableExtractor.scala"
-      - "src/main/scala/ai/starlake/query/edge/meta/MetadataFilterRewriter.scala"
+      - "src/main/scala/ai/starlake/quack/edge/meta/MetadataFilterRewriter.scala"
       - "native/quackwire/thirdparty/duckdb-quack"
   pull_request:
     paths:
-      - "src/main/scala/ai/starlake/query/ondemand/federation/**"
-      - "src/test/scala/ai/starlake/query/ondemand/federation/**"
-      - "src/main/scala/ai/starlake/query/ondemand/catalog/iceberg/**"
-      - "src/test/scala/ai/starlake/query/ondemand/federation/IcebergCatalogE2ESpec.scala"
-      - "src/main/scala/ai/starlake/query/edge/sql/**"
-      - "src/test/scala/ai/starlake/query/edge/sql/**"
-      - "src/main/scala/ai/starlake/query/edge/FlightSqlRouter.scala"
-      - "src/main/scala/ai/starlake/query/edge/PrepareStrategy.scala"
-      - "src/test/scala/ai/starlake/query/edge/FlightSqlRouterSpec.scala"
-      - "src/test/scala/ai/starlake/query/edge/PrepareStrategySpec.scala"
+      - "src/main/scala/ai/starlake/quack/ondemand/federation/**"
+      - "src/test/scala/ai/starlake/quack/ondemand/federation/**"
+      - "src/main/scala/ai/starlake/quack/ondemand/catalog/iceberg/**"
+      - "src/test/scala/ai/starlake/quack/ondemand/federation/IcebergCatalogE2ESpec.scala"
+      - "src/main/scala/ai/starlake/quack/edge/sql/**"
+      - "src/test/scala/ai/starlake/quack/edge/sql/**"
+      - "src/main/scala/ai/starlake/quack/edge/FlightSqlRouter.scala"
+      - "src/main/scala/ai/starlake/quack/edge/PrepareStrategy.scala"
+      - "src/test/scala/ai/starlake/quack/edge/FlightSqlRouterSpec.scala"
+      - "src/test/scala/ai/starlake/quack/edge/PrepareStrategySpec.scala"
       - "src/main/scala/ai/starlake/sql/**"
       - "src/test/scala/ai/starlake/sql/**"
-      - "src/main/scala/ai/starlake/query/route/StatementClassifier.scala"
-      - "src/test/scala/ai/starlake/query/route/StatementClassifierSpec.scala"
-      - "src/main/scala/ai/starlake/query/ondemand/api/**"
-      - "src/test/scala/ai/starlake/query/ondemand/api/**"
-      - "src/main/scala/ai/starlake/query/ondemand/manifest/**"
-      - "src/test/scala/ai/starlake/query/ondemand/manifest/**"
-      - "src/main/scala/ai/starlake/query/ondemand/state/FederatedSourceStore.scala"
-      - "src/test/scala/ai/starlake/query/ondemand/state/FederatedSourceStore*.scala"
-      - "src/main/scala/ai/starlake/query/boot/BootPreflight.scala"
-      - "src/test/scala/ai/starlake/query/boot/BootPreflightFederatedAliasesSpec.scala"
-      - "src/main/scala/ai/starlake/query/model/Federated*.scala"
-      - "src/test/scala/ai/starlake/query/model/FederatedAliasSpec.scala"
-      - "src/test/scala/ai/starlake/query/route/LocaleIndependenceSpec.scala"
-      - "src/main/scala/ai/starlake/query/model/Names.scala"
+      - "src/main/scala/ai/starlake/quack/route/StatementClassifier.scala"
+      - "src/test/scala/ai/starlake/quack/route/StatementClassifierSpec.scala"
+      - "src/main/scala/ai/starlake/quack/ondemand/api/**"
+      - "src/test/scala/ai/starlake/quack/ondemand/api/**"
+      - "src/main/scala/ai/starlake/quack/ondemand/manifest/**"
+      - "src/test/scala/ai/starlake/quack/ondemand/manifest/**"
+      - "src/main/scala/ai/starlake/quack/ondemand/state/FederatedSourceStore.scala"
+      - "src/test/scala/ai/starlake/quack/ondemand/state/FederatedSourceStore*.scala"
+      - "src/main/scala/ai/starlake/quack/boot/BootPreflight.scala"
+      - "src/test/scala/ai/starlake/quack/boot/BootPreflightFederatedAliasesSpec.scala"
+      - "src/main/scala/ai/starlake/quack/model/Federated*.scala"
+      - "src/test/scala/ai/starlake/quack/model/FederatedAliasSpec.scala"
+      - "src/test/scala/ai/starlake/quack/route/LocaleIndependenceSpec.scala"
+      - "src/main/scala/ai/starlake/quack/model/Names.scala"
       - "src/main/resources/db/changelog/**"
       - "scripts/fixtures/iceberg-fixture.yml"
       - ".github/workflows/iceberg.yml"
       # The quack client's attach-time catalog sync must stay within what the metadata filter
       # rewrites (#114): the pin spec, the two lists it compares, and the vendored client.
-      - "src/test/scala/ai/starlake/query/edge/meta/QuackClientSyncFunctionsSpec.scala"
+      - "src/test/scala/ai/starlake/quack/edge/meta/QuackClientSyncFunctionsSpec.scala"
       - "src/test/scala/ai/starlake/acl/parser/DuckDbSystemViewsSpec.scala"
       - "src/main/scala/ai/starlake/acl/parser/TableExtractor.scala"
-      - "src/main/scala/ai/starlake/query/edge/meta/MetadataFilterRewriter.scala"
+      - "src/main/scala/ai/starlake/quack/edge/meta/MetadataFilterRewriter.scala"
       - "native/quackwire/thirdparty/duckdb-quack"
   workflow_dispatch:
 
@@ -126,27 +126,27 @@ jobs:
       SBT_OPTS: "-Xss8M -Xmx4G"
       # Kept in one place so the run step and the verify step cannot drift apart.
       SPECS: >-
-        ai.starlake.query.ondemand.federation.IcebergRestE2ESpec
-        ai.starlake.query.ondemand.federation.IcebergCatalogE2ESpec
-        ai.starlake.query.ondemand.federation.IcebergAttachRecoverySpec
-        ai.starlake.query.ondemand.federation.FederationBlobBuilderSpec
-        ai.starlake.query.ondemand.federation.iceberg.IcebergSetupSqlSpec
-        ai.starlake.query.ondemand.federation.iceberg.IcebergRestConfigSpec
-        ai.starlake.query.ondemand.federation.iceberg.IcebergAttachVerifierSpec
-        ai.starlake.query.ondemand.federation.iceberg.AttachErrorRedactorSpec
-        ai.starlake.query.edge.FlightSqlRouterSpec
-        ai.starlake.query.edge.PrepareStrategySpec
-        ai.starlake.query.route.StatementClassifierSpec
+        ai.starlake.quack.ondemand.federation.IcebergRestE2ESpec
+        ai.starlake.quack.ondemand.federation.IcebergCatalogE2ESpec
+        ai.starlake.quack.ondemand.federation.IcebergAttachRecoverySpec
+        ai.starlake.quack.ondemand.federation.FederationBlobBuilderSpec
+        ai.starlake.quack.ondemand.federation.iceberg.IcebergSetupSqlSpec
+        ai.starlake.quack.ondemand.federation.iceberg.IcebergRestConfigSpec
+        ai.starlake.quack.ondemand.federation.iceberg.IcebergAttachVerifierSpec
+        ai.starlake.quack.ondemand.federation.iceberg.AttachErrorRedactorSpec
+        ai.starlake.quack.edge.FlightSqlRouterSpec
+        ai.starlake.quack.edge.PrepareStrategySpec
+        ai.starlake.quack.route.StatementClassifierSpec
         ai.starlake.sql.SqlTriviaSpec
         ai.starlake.sql.SqlCommentStripperSpec
-        ai.starlake.query.ondemand.state.FederatedSourceStoreSpec
-        ai.starlake.query.ondemand.state.FederatedSourceStoreUrlSpec
-        ai.starlake.query.ondemand.api.FederatedSourceHandlersSpec
-        ai.starlake.query.ondemand.manifest.ManifestRoundTripSpec
-        ai.starlake.query.boot.BootPreflightFederatedAliasesSpec
-        ai.starlake.query.model.FederatedAliasSpec
-        ai.starlake.query.route.LocaleIndependenceSpec
-        ai.starlake.query.edge.meta.QuackClientSyncFunctionsSpec
+        ai.starlake.quack.ondemand.state.FederatedSourceStoreSpec
+        ai.starlake.quack.ondemand.state.FederatedSourceStoreUrlSpec
+        ai.starlake.quack.ondemand.api.FederatedSourceHandlersSpec
+        ai.starlake.quack.ondemand.manifest.ManifestRoundTripSpec
+        ai.starlake.quack.boot.BootPreflightFederatedAliasesSpec
+        ai.starlake.quack.model.FederatedAliasSpec
+        ai.starlake.quack.route.LocaleIndependenceSpec
+        ai.starlake.quack.edge.meta.QuackClientSyncFunctionsSpec
         ai.starlake.acl.parser.DuckDbSystemViewsSpec
     steps:
       # The duckdb-quack submodule is what QuackClientSyncFunctionsSpec reads (the client's

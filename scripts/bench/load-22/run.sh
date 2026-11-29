@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # run.sh - run the TPC-H 22-query benchmark (scripts/bench/load-22/benchmark.py)
-# against the query-on-demand FlightSQL edge, producing a CSV + HTML report
+# against the quack-on-demand FlightSQL edge, producing a CSV + HTML report
 # (X axis = query number, Y axis = median duration in ms).
 #
 # It provisions a self-managed Python venv with the ADBC FlightSQL driver

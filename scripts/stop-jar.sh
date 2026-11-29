@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Stop the query-on-demand manager and its child Quack nodes.
+# Stop the quack-on-demand manager and its child Quack nodes.
 #
 # Locates the manager by its REST port (default 20900) and ITS child quack
 # processes by their spawn-quack-node.sh wrapper, whose argv carries the

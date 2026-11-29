@@ -1,4 +1,4 @@
-//! Run the 22 TPC-H benchmark queries against the Query-on-Demand FlightSQL edge
+//! Run the 22 TPC-H benchmark queries against the Quack-on-Demand FlightSQL edge
 //! and report the row count, latency, and first-row preview for each.
 //!
 //! Run:  cargo run --bin tpch                 # all 22 queries

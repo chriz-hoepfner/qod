@@ -48,7 +48,7 @@ EXCLUSIONS = {
     # http4s routes, never in the OpenAPI contract; listed so a registration cannot slip in)
     "/api/internal/authz/credentials",
     "/api/internal/authz/decide",
-    # Read-only REST data edge (query-data-edge): served under /data/v1 on the
+    # Read-only REST data edge (quack-data-edge): served under /data/v1 on the
     # manager port to machine-to-machine clients (low-code tools, services) with
     # a PAT bearer. Humans read data through `qod sql` or MCP, so no CLI surface
     # is warranted.
@@ -64,7 +64,7 @@ OPENAPI = Path(__file__).resolve().parent / "resources" / "openapi.yaml"
 def test_cli_covers_every_rest_operation():
     assert OPENAPI.exists(), (
         f"{OPENAPI} missing; run "
-        f"`sbt \"runMain ai.starlake.query.docs.GenOpenApi cli/tests/resources/openapi.yaml <version>\"` "
+        f"`sbt \"runMain ai.starlake.quack.docs.GenOpenApi cli/tests/resources/openapi.yaml <version>\"` "
         f"and commit"
     )
     spec = yaml.safe_load(OPENAPI.read_text())

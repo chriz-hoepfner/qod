@@ -1,6 +1,6 @@
 package ai.starlake.sql
 
-import ai.starlake.query.ondemand.InProcessDuckDb
+import ai.starlake.quack.ondemand.InProcessDuckDb
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 

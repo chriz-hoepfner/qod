@@ -1,6 +1,6 @@
 # Python FlightSQL example
 
-A minimal Python client that runs SQL against the Query-on-Demand FlightSQL edge
+A minimal Python client that runs SQL against the Quack-on-Demand FlightSQL edge
 and prints the Arrow result.
 
 Python has the Arrow [ADBC](https://arrow.apache.org/adbc/) Flight SQL driver, so

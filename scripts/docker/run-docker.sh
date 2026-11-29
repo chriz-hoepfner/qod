@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
 #
-# Run query-on-demand from a Docker image, against an EXTERNAL Postgres.
+# Run quack-on-demand from a Docker image, against an EXTERNAL Postgres.
 #
 # One knob, QOD_VERSION, picks where the image comes from (same contract
 # as run-jar.sh):
-#   unset / <tag>     - `docker pull` starlakeai/query-on-demand:<tag>
+#   unset / <tag>     - `docker pull` starlakeai/quack-on-demand:<tag>
 #                       (default tag: latest, falling back to latest-snapshot
 #                       when no release has been cut yet)
 #   BUILD             - `docker build` this repo's Dockerfile and tag the
-#                       result starlakeai/query-on-demand:local (same image
+#                       result starlakeai/quack-on-demand:local (same image
 #                       name as the published one so the rest of this script
 #                       is identical for both flows)
-#   LOCAL             - reuse starlakeai/query-on-demand:local from a prior
+#   LOCAL             - reuse starlakeai/quack-on-demand:local from a prior
 #                       BUILD without pulling or rebuilding (falls back to a
 #                       build when that image is absent)
 #
 # Env vars (with defaults):
 #
 #   QOD_VERSION    image source (see modes above)         (default latest)
-#   IMAGE            full image                             (default starlakeai/query-on-demand)
+#   IMAGE            full image                             (default starlakeai/quack-on-demand)
 #
 #   PG_HOST          remote Postgres host                   (required)
 #   PG_PORT          remote Postgres port                   (default 5432)
@@ -49,7 +49,7 @@
 #   QOD_NODE_MAX_PORT   last  local node port                  (default 22500)
 #   DATA_PATH        host dir bind-mounted as /app/ducklake (default <CWD>/ducklake)
 #   CERTS_DIR        host dir for auto-generated TLS cert   (default <CWD>/certs)
-#   CONTAINER_NAME   docker --name                          (default query-on-demand)
+#   CONTAINER_NAME   docker --name                          (default quack-on-demand)
 #   JAVA_OPTS        extra JVM flags for the manager        (default empty)
 #                    (e.g. -Xmx2g: its listeners take no more connections
 #                    than a fifth of the heap holds, and boot says so when
@@ -90,7 +90,7 @@ set -euo pipefail
 : "${PG_PASSWORD:?PG_PASSWORD is required}"
 
 # ---- Defaults ----
-IMAGE="${IMAGE:-starlakeai/query-on-demand}"
+IMAGE="${IMAGE:-starlakeai/quack-on-demand}"
 QOD_VERSION="${QOD_VERSION:-latest}"
 
 # The old BUILD=0/1 knob folded into QOD_VERSION=BUILD (2026-07-15, matching
@@ -153,7 +153,7 @@ MANAGER_PORT="${MANAGER_PORT:-20900}"
 EDGE_PORT="${EDGE_PORT:-31338}"
 QOD_NODE_MIN_PORT="${QOD_NODE_MIN_PORT:-21900}"
 QOD_NODE_MAX_PORT="${QOD_NODE_MAX_PORT:-22500}"
-CONTAINER_NAME="${CONTAINER_NAME:-query-on-demand}"
+CONTAINER_NAME="${CONTAINER_NAME:-quack-on-demand}"
 NUKE="${NUKE:-0}"
 
 # The DuckLake data files are bind-mounted from the host so they survive

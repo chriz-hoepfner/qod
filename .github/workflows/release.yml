@@ -14,7 +14,7 @@ name: release
 #                        the release's pins (Java, DuckDB, node protocol)
 #   4. docker          - multi-arch manager image (matrix build + digest
 #                        merge), lifted from snapshot.yml and retagged for
-#                        release; the NODE image (query-on-demand-node) is
+#                        release; the NODE image (quack-on-demand-node) is
 #                        released the same way in lockstep (4c/4d)
 #   5. announce        - Discord #news (best effort)
 #   6. next-snapshot   - opens a PR bumping version.sbt to the next -SNAPSHOT
@@ -56,8 +56,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  REGISTRY_IMAGE: starlakeai/query-on-demand
-  NODE_REGISTRY_IMAGE: starlakeai/query-on-demand-node
+  REGISTRY_IMAGE: starlakeai/quack-on-demand
+  NODE_REGISTRY_IMAGE: starlakeai/quack-on-demand-node
   WORKER_REGISTRY_IMAGE: starlakeai/quack-on-demand-worker
 
 jobs:
@@ -144,7 +144,7 @@ jobs:
         run: |
           set -euo pipefail
           version="${{ needs.prepare.outputs.version }}"
-          jar="query-on-demand-assembly-${version}.jar"
+          jar="quack-on-demand-assembly-${version}.jar"
           [[ -f "distrib/$jar" ]] || { echo "::error::distrib/$jar not produced" >&2; exit 1; }
           ( cd distrib && shasum -a 256 "$jar" > "$jar.sha256" )
 
@@ -153,8 +153,8 @@ jobs:
         with:
           name: release-jar
           path: |
-            distrib/query-on-demand-assembly-${{ needs.prepare.outputs.version }}.jar
-            distrib/query-on-demand-assembly-${{ needs.prepare.outputs.version }}.jar.sha256
+            distrib/quack-on-demand-assembly-${{ needs.prepare.outputs.version }}.jar
+            distrib/quack-on-demand-assembly-${{ needs.prepare.outputs.version }}.jar.sha256
           if-no-files-found: error
           retention-days: 7
 
@@ -206,7 +206,7 @@ jobs:
           set -euo pipefail
           version="${{ needs.prepare.outputs.version }}"
           mkdir release-assets
-          jar="query-on-demand-assembly-${version}.jar"
+          jar="quack-on-demand-assembly-${version}.jar"
           cp "distrib/$jar" "distrib/$jar.sha256" release-assets/
           for arch in x86_64 aarch64; do
             exe="qod-node-windows-$arch.exe"
@@ -371,7 +371,7 @@ jobs:
           python3 scripts/release/release_manifest.py \
             --version "$version" \
             --commit "$(git rev-parse HEAD)" \
-            --jar "published/query-on-demand-assembly-${version}.jar" \
+            --jar "published/quack-on-demand-assembly-${version}.jar" \
             --qod-node-exe x86_64=published/qod-node-windows-x86_64.exe \
             --qod-node-exe aarch64=published/qod-node-windows-aarch64.exe \
             --pypi-json pypi.json \
@@ -435,10 +435,10 @@ jobs:
           labels: |
             org.opencontainers.image.vendor=starlakeai
             org.opencontainers.image.licenses=Apache-2.0
-            org.opencontainers.image.title=query-on-demand
+            org.opencontainers.image.title=quack-on-demand
             org.opencontainers.image.description=Auto-scaling DuckDB-Quack manager with FlightSQL edge.
-            org.opencontainers.image.url=https://github.com/starlake-ai/qod
-            org.opencontainers.image.source=https://github.com/starlake-ai/qod
+            org.opencontainers.image.url=https://github.com/starlake-ai/quack-on-demand
+            org.opencontainers.image.source=https://github.com/starlake-ai/quack-on-demand
             org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
 
@@ -531,7 +531,7 @@ jobs:
   # -----------------------------------------------------------------------
   # 4b. Helm chart, published as an OCI artifact to GHCR.
   #     GHCR rather than Docker Hub: the chart shares its name with the
-  #     manager image repository (starlakeai/query-on-demand), and one
+  #     manager image repository (starlakeai/quack-on-demand), and one
   #     Docker Hub repository cannot hold both an image and a chart on the
   #     same tags without colliding; GHCR namespaces the chart under
   #     deploy/charts/. The version is stamped HERE, not read from the tag, so a
@@ -562,18 +562,18 @@ jobs:
           version="${{ needs.prepare.outputs.version }}"
           sed -i -E \
             "s|^version: .*|version: ${version}|; s|^appVersion: .*|appVersion: ${version}|" \
-            deploy/charts/query-on-demand/Chart.yaml
-          grep -E "^(version|appVersion):" deploy/charts/query-on-demand/Chart.yaml
+            deploy/charts/quack-on-demand/Chart.yaml
+          grep -E "^(version|appVersion):" deploy/charts/quack-on-demand/Chart.yaml
 
       - name: Lint, package, push
         run: |
           set -euo pipefail
-          helm lint deploy/charts/query-on-demand
-          helm package deploy/charts/query-on-demand -d "${{ runner.temp }}"
+          helm lint deploy/charts/quack-on-demand
+          helm package deploy/charts/quack-on-demand -d "${{ runner.temp }}"
           echo "${{ secrets.GITHUB_TOKEN }}" \
             | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
           helm push \
-            "${{ runner.temp }}/query-on-demand-${{ needs.prepare.outputs.version }}.tgz" \
+            "${{ runner.temp }}/quack-on-demand-${{ needs.prepare.outputs.version }}.tgz" \
             "oci://ghcr.io/${{ github.repository_owner }}/charts"
 
   # -----------------------------------------------------------------------
@@ -626,10 +626,10 @@ jobs:
           labels: |
             org.opencontainers.image.vendor=starlakeai
             org.opencontainers.image.licenses=Apache-2.0
-            org.opencontainers.image.title=query-on-demand-node
-            org.opencontainers.image.description=DuckDB Quack server pod image used by query-on-demand's KubernetesQuackBackend.
-            org.opencontainers.image.url=https://github.com/starlake-ai/qod
-            org.opencontainers.image.source=https://github.com/starlake-ai/qod
+            org.opencontainers.image.title=quack-on-demand-node
+            org.opencontainers.image.description=DuckDB Quack server pod image used by quack-on-demand's KubernetesQuackBackend.
+            org.opencontainers.image.url=https://github.com/starlake-ai/quack-on-demand
+            org.opencontainers.image.source=https://github.com/starlake-ai/quack-on-demand
             org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
 

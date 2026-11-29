@@ -5,7 +5,7 @@
 # Run in a job with `permissions: id-token: write`, after docker login and sigstore/cosign-installer.
 #
 # Verify a published image with:
-#   cosign verify starlakeai/query-on-demand:<tag> \
+#   cosign verify starlakeai/quack-on-demand:<tag> \
 #     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
 #     --certificate-identity-regexp '^https://github.com/starlake-ai/(qod|quack-on-demand)/\.github/workflows/(release|snapshot)\.yml@'
 # (the node image's snapshots are signed by quack-node-snapshot.yml: `(release|quack-node-snapshot)`).

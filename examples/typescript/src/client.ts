@@ -1,4 +1,4 @@
-// Reusable FlightSQL client for Query-on-Demand.
+// Reusable FlightSQL client for Quack-on-Demand.
 //
 // Node has no first-party Flight SQL driver, so this talks to the edge over
 // raw gRPC (@grpc/grpc-js) using a minimal slice of the Flight protocol
@@ -130,8 +130,8 @@ export class QodClient {
     // placeholder hostname so the handshake proceeds against an IP target.
     const options: grpc.ClientOptions = {};
     if (cfg.tls && !cfg.tlsVerify) {
-      options["grpc.ssl_target_name_override"] = "query-on-demand";
-      options["grpc.default_authority"] = "query-on-demand";
+      options["grpc.ssl_target_name_override"] = "quack-on-demand";
+      options["grpc.default_authority"] = "quack-on-demand";
     }
     const client: FlightClient = new FlightService(
       `${cfg.host}:${cfg.port}`,
