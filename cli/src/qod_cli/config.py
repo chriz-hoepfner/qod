@@ -192,7 +192,7 @@ def force_after_seconds() -> int:
 
 def drain_timeout_seconds() -> int:
     """How long the manager lets running statements finish as it stops: `QOD_DRAIN_TIMEOUT_SEC`
-    (the manager's own setting, `quack-on-demand.drainTimeoutSec`), a real env var over a value
+    (the manager's own setting, `query-on-demand.drainTimeoutSec`), a real env var over a value
     `qod setup` persisted, else the manager's default of 60. A stop gives the manager this long,
     plus a margin, to exit before it stops the nodes itself.
 

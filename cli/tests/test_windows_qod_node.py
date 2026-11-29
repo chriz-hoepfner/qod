@@ -22,8 +22,8 @@ def _jar(tmp_path, name):
 
 
 @pytest.mark.parametrize("name,release", [
-    ("quack-on-demand-assembly-0.11.0.jar", "v0.11.0"),
-    ("quack-on-demand-assembly-0.11.0-SNAPSHOT.jar", "snapshot"),
+    ("query-on-demand-assembly-0.11.0.jar", "v0.11.0"),
+    ("query-on-demand-assembly-0.11.0-SNAPSHOT.jar", "snapshot"),
     ("my-build.jar", "snapshot"),
 ])
 def test_node_release_follows_the_jar(name, release):
@@ -32,7 +32,7 @@ def test_node_release_follows_the_jar(name, release):
 
 def test_qod_node_exe_url():
     assert launcher.qod_node_exe_url("v0.11.0", "x86_64") == (
-        "https://github.com/starlake-ai/quack-on-demand/releases/download/v0.11.0/"
+        "https://github.com/starlake-ai/qod/releases/download/v0.11.0/"
         "qod-node-windows-x86_64.exe"
     )
 
@@ -42,7 +42,7 @@ def test_a_release_exe_is_downloaded_checked_and_then_reused(tmp_path):
     url = launcher.qod_node_exe_url("v0.11.0", "aarch64")
     respx.get(url + ".sha256").mock(return_value=httpx.Response(200, text=f"{SHA}  qod-node-windows-aarch64.exe\n"))
     route = respx.get(url).mock(return_value=httpx.Response(200, content=EXE))
-    jar = _jar(tmp_path, "quack-on-demand-assembly-0.11.0.jar")
+    jar = _jar(tmp_path, "query-on-demand-assembly-0.11.0.jar")
     exe = launcher.ensure_windows_qod_node(jar, tmp_path / "cache", arch="ARM64")
     assert exe == tmp_path / "cache" / "qod-node" / "v0.11.0" / "qod-node.exe"
     assert exe.read_bytes() == EXE
@@ -57,7 +57,7 @@ def test_a_download_that_fails_its_digest_is_refused(tmp_path):
     url = launcher.qod_node_exe_url("v0.11.0", "x86_64")
     respx.get(url + ".sha256").mock(return_value=httpx.Response(200, text="0" * 64))
     respx.get(url).mock(return_value=httpx.Response(200, content=EXE))
-    jar = _jar(tmp_path, "quack-on-demand-assembly-0.11.0.jar")
+    jar = _jar(tmp_path, "query-on-demand-assembly-0.11.0.jar")
     with pytest.raises(launcher.IntegrityError):
         launcher.ensure_windows_qod_node(jar, tmp_path / "cache", arch="AMD64")
     assert not (tmp_path / "cache" / "qod-node" / "v0.11.0" / "qod-node.exe").exists()
@@ -66,7 +66,7 @@ def test_a_download_that_fails_its_digest_is_refused(tmp_path):
 @respx.mock
 def test_the_snapshot_exe_is_rechecked_against_its_published_digest(tmp_path):
     url = launcher.qod_node_exe_url("snapshot", "x86_64")
-    jar = _jar(tmp_path, "quack-on-demand-assembly-snapshot.jar")
+    jar = _jar(tmp_path, "query-on-demand-assembly-snapshot.jar")
     respx.get(url + ".sha256").mock(return_value=httpx.Response(200, text=SHA))
     route = respx.get(url).mock(return_value=httpx.Response(200, content=EXE))
     exe = launcher.ensure_windows_qod_node(jar, tmp_path / "cache", arch="AMD64")
@@ -82,7 +82,7 @@ def test_the_snapshot_exe_is_rechecked_against_its_published_digest(tmp_path):
 
 
 def test_node_binary_is_none_off_windows_or_when_qod_node_bin_is_set(tmp_path):
-    jar = _jar(tmp_path, "quack-on-demand-assembly-0.11.0.jar")
+    jar = _jar(tmp_path, "query-on-demand-assembly-0.11.0.jar")
     with respx.mock:  # no routes: neither case may touch the network
         assert launcher.node_binary(jar, tmp_path, os_name="linux", environ={}) is None
         assert launcher.node_binary(jar, tmp_path, os_name="win32", environ={"QOD_NODE_BIN": "C:\\q.exe"}) is None
@@ -92,7 +92,7 @@ def test_node_binary_is_none_off_windows_or_when_qod_node_bin_is_set(tmp_path):
 def test_node_binary_names_qod_node_bin_when_the_download_fails(tmp_path):
     url = launcher.qod_node_exe_url("v0.11.0", "x86_64")
     respx.get(url + ".sha256").mock(return_value=httpx.Response(404))
-    jar = _jar(tmp_path, "quack-on-demand-assembly-0.11.0.jar")
+    jar = _jar(tmp_path, "query-on-demand-assembly-0.11.0.jar")
     with pytest.raises(RuntimeError, match="QOD_NODE_BIN"):
         launcher.node_binary(jar, tmp_path, os_name="win32", environ={})
 

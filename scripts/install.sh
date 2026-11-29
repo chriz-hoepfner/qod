@@ -1,8 +1,8 @@
 #!/bin/sh
 #
-# quack-on-demand installer: bootstraps uv, then installs the qod CLI with it.
+# query-on-demand installer: bootstraps uv, then installs the qod CLI with it.
 #
-#   curl -fsSL https://raw.githubusercontent.com/starlake-ai/quack-on-demand/main/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/starlake-ai/qod/main/scripts/install.sh | sh
 #
 # Deliberately thin: all the real provisioning (release jar + sha256 verify,
 # Temurin JRE, pinned duckdb CLI, node spawn scripts) lives in the qod CLI

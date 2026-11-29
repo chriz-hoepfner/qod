@@ -1576,7 +1576,7 @@
   "refresh": "30s",
   "schemaVersion": 38,
   "tags": [
-    "quack-on-demand",
+    "query-on-demand",
     "observability"
   ],
   "templating": {

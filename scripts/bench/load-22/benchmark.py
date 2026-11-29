@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-TPC-H 22-query benchmark for quack-on-demand.
+TPC-H 22-query benchmark for query-on-demand.
 
 Runs each of the 22 canonical TPC-H queries (Q1..Q22, standard spec
 parameter values) once as a warmup, then `--runs` timed executions, and
@@ -366,7 +366,7 @@ def tpch_queries(schema: str) -> List[tuple[str, str]]:
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="TPC-H 22-query latency benchmark for quack-on-demand",
+        description="TPC-H 22-query latency benchmark for query-on-demand",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     p.add_argument("--url",
@@ -611,7 +611,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TPC-H 22-query benchmark - quack-on-demand</title>
+<title>TPC-H 22-query benchmark - query-on-demand</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <style>
   body {{ font-family: -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;

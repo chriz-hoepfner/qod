@@ -1,4 +1,4 @@
-"""Reusable FlightSQL client for Quack-on-Demand, over ADBC.
+"""Reusable FlightSQL client for Query-on-Demand, over ADBC.
 
 Unlike Node (which has no first-party Flight SQL driver and must hand-roll the
 gRPC + Arrow plumbing), Python has the Arrow ADBC Flight SQL driver, so this is

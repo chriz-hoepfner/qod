@@ -15,7 +15,7 @@
 # the loader and the manager MUST see the same path:
 #
 #   - Native loader  + native manager  -> default works
-#     (both see e.g. /Users/you/quack-on-demand/ducklake/globex_tpcds)
+#     (both see e.g. /Users/you/query-on-demand/ducklake/globex_tpcds)
 #
 #   - Docker manager + native loader   -> BROKEN
 #     The manager mounts the host dir at /app/ducklake; the catalog was

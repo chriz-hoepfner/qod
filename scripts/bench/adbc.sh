@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# adbc.sh - run one SQL query against a FlightSQL endpoint (the quack-on-demand
+# adbc.sh - run one SQL query against a FlightSQL endpoint (the query-on-demand
 # edge, or any Arrow FlightSQL server) and print the result as a table.
 #
 # Uses the ADBC FlightSQL driver from a self-managed Python venv (the system

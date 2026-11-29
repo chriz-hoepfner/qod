@@ -1,0 +1,74 @@
+package ai.starlake.query.ondemand.api
+
+import ai.starlake.query.edge.StatementHistoryStore
+import ai.starlake.query.ondemand.PoolSupervisor
+import ai.starlake.query.ondemand.auth.SessionScope
+import cats.effect.IO
+import sttp.model.StatusCode
+
+/** Reads the router's in-memory ring buffer of recent statement executions. Newest-first, capped at
+  * the configured `defaultLimit` when the client doesn't pass one.
+  *
+  * Tenant scope: each [[ai.starlake.query.edge.StatementRecord]] carries `PoolKey.tenant`, which is
+  * the display name today but could be the surrogate id in future router changes. A session's
+  * `manageableTenants` carries tenant IDs. To stay agnostic to the on-record shape (mirroring the
+  * FlightSQL handshake's "accept either form" convention), the filter builds an allow-set that
+  * contains BOTH the id and the display name of every manageable tenant. A superuser sees the
+  * unfiltered window; a caller with no resolvable credential sees nothing.
+  *
+  * Caveat: the filter runs AFTER the ring snapshot is taken, so an admin who happens to share the
+  * buffer with a noisier tenant may see fewer than `limit` rows. This matches the same trade-off
+  * already made for `PoolHandlers.listPools`.
+  */
+final class StatementHistoryHandlers(
+    store: StatementHistoryStore,
+    supervisor: PoolSupervisor,
+    defaultLimit: Int = 50,
+    maxLimit: Int = 500
+):
+  type Out[A] = IO[Either[(StatusCode, ErrorResponse), A]]
+
+  def recent(limit: Option[Int], apiKey: Option[String])(
+      scopeOf: SessionScope.Resolver
+  ): Out[StatementHistoryResponse] = IO.delay {
+    val n      = limit.getOrElse(defaultLimit)
+    val capped = math.max(1, math.min(maxLimit, n))
+    val snap   = store.snapshot(capped)
+    val scope  = scopeOf(apiKey)
+
+    val filtered =
+      // Superuser: unrestricted.
+      if scope.superuser then snap
+      else
+        // Anyone else: a single allow-set carrying both the id and display-name for each
+        // manageable tenant (none for a caller with no resolvable credential). Records whose
+        // `tenant` resolves to neither (e.g. a tenant deleted after recording) are dropped to
+        // avoid silently leaking through the gap.
+        val allowed: Set[String] = scope.manageableTenants.flatMap { id =>
+          supervisor.getTenantById(id) match
+            case Some(t) => Set(t.id, t.displayName)
+            case None    => Set(id)
+        }
+        snap.filter(r => allowed.contains(r.tenant))
+
+    Right(StatementHistoryResponse(filtered.map(StatementHistoryHandlers.toDto)))
+  }
+
+object StatementHistoryHandlers:
+  /** Ring record -> wire entry. On the companion so the self-scoped [[ProfileHandlers]] renders the
+    * same shape from the same ring instead of keeping a second copy in sync.
+    */
+  def toDto(r: ai.starlake.query.edge.StatementRecord): StatementHistoryEntry =
+    StatementHistoryEntry(
+      ts = r.ts.toString,
+      user = r.user,
+      tenant = r.tenant,
+      pool = r.pool,
+      nodeId = r.nodeId,
+      sql = r.sql,
+      durationMs = r.durationMs,
+      status = r.status,
+      error = r.error,
+      prepareDurationMs = r.prepareDurationMs,
+      serverName = r.serverName
+    )

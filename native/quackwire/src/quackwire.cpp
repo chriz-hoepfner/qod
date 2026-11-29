@@ -39,7 +39,7 @@
 // gets a `jobject` (the singleton instance), not a `jclass`. EVERY entry
 // point in this file must follow that convention.
 extern "C" JNIEXPORT jint JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_smokeAnswer(JNIEnv*, jobject) {
+Java_ai_starlake_query_edge_adapter_QuackNativeBridge_00024_smokeAnswer(JNIEnv*, jobject) {
   return 42;
 }
 
@@ -65,14 +65,14 @@ static const char kQuackwireBuildInfo[] =
     ";quack=" QUACKWIRE_QUACK_SHA;
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_buildInfo(JNIEnv* env, jobject) {
+Java_ai_starlake_query_edge_adapter_QuackNativeBridge_00024_buildInfo(JNIEnv* env, jobject) {
   return env->NewStringUTF(kQuackwireBuildInfo);
 }
 
 // The libduckdb actually loaded into the process, in the marker's key=value
 // form, for bootCheck to compare against the one this binary was built for.
 extern "C" JNIEXPORT jstring JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_linkedDuckDb(JNIEnv* env, jobject) {
+Java_ai_starlake_query_edge_adapter_QuackNativeBridge_00024_linkedDuckDb(JNIEnv* env, jobject) {
   std::string out = std::string("duckdb=") + duckdb::DuckDB::LibraryVersion() +
                     ";duckdb_source=" + duckdb::DuckDB::SourceID();
   return env->NewStringUTF(out.c_str());
@@ -203,7 +203,7 @@ duckdb::hugeint_t jbiginteger_to_hugeint(JNIEnv* env, jobject big_integer) {
 } // namespace
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_serializeConnectionRequest(
+Java_ai_starlake_query_edge_adapter_QuackNativeBridge_00024_serializeConnectionRequest(
     JNIEnv* env, jobject, jstring token_j, jlong heartbeat_timeout_j) {
   try {
     auto token = jstring_to_std(env, token_j);
@@ -213,7 +213,7 @@ Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_serializeConnectionR
     // connection and drops it. A lapse by itself interrupts nothing, so the lease does not bound
     // work orphaned by a dead manager. The Scala side sends HEARTBEAT_REQUESTs at a third of it
     // to keep the connection usable.
-    duckdb::ConnectionRequestMessage msg(token, "quack-on-demand",
+    duckdb::ConnectionRequestMessage msg(token, "query-on-demand",
                                          static_cast<duckdb::idx_t>(heartbeat_timeout_j));
     duckdb::MemoryStream stream;
     msg.ToMemoryStream(stream);
@@ -228,7 +228,7 @@ Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_serializeConnectionR
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_serializePrepareRequest(
+Java_ai_starlake_query_edge_adapter_QuackNativeBridge_00024_serializePrepareRequest(
     JNIEnv* env, jobject, jstring connection_id_j, jstring sql_j) {
   try {
     auto connection_id = jstring_to_std(env, connection_id_j);
@@ -249,7 +249,7 @@ Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_serializePrepareRequ
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_serializeFetchRequest(
+Java_ai_starlake_query_edge_adapter_QuackNativeBridge_00024_serializeFetchRequest(
     JNIEnv* env, jobject, jstring connection_id_j, jobject result_uuid_j, jlong batch_index_j) {
   try {
     auto connection_id = jstring_to_std(env, connection_id_j);
@@ -278,7 +278,7 @@ Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_serializeFetchReques
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_serializeDisconnect(
+Java_ai_starlake_query_edge_adapter_QuackNativeBridge_00024_serializeDisconnect(
     JNIEnv* env, jobject, jstring connection_id_j) {
   try {
     auto connection_id = jstring_to_std(env, connection_id_j);
@@ -296,7 +296,7 @@ Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_serializeDisconnect(
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_serializeHeartbeat(
+Java_ai_starlake_query_edge_adapter_QuackNativeBridge_00024_serializeHeartbeat(
     JNIEnv* env, jobject, jstring connection_id_j) {
   try {
     duckdb::HeartbeatRequestMessage msg(jstring_to_std(env, connection_id_j));
@@ -393,7 +393,7 @@ void throw_unexpected_type(JNIEnv* env, const char* expected, duckdb::MessageTyp
 } // namespace
 
 extern "C" JNIEXPORT jint JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_parseMessageType(
+Java_ai_starlake_query_edge_adapter_QuackNativeBridge_00024_parseMessageType(
     JNIEnv* env, jobject, jbyteArray bytes_j) {
   auto msg = parse_message(env, bytes_j);
   if (msg == nullptr) {
@@ -403,7 +403,7 @@ Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_parseMessageType(
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_extractConnectionId(
+Java_ai_starlake_query_edge_adapter_QuackNativeBridge_00024_extractConnectionId(
     JNIEnv* env, jobject, jbyteArray bytes_j) {
   auto msg = parse_message(env, bytes_j);
   if (msg == nullptr) {
@@ -426,7 +426,7 @@ Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_extractConnectionId(
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_extractErrorMessage(
+Java_ai_starlake_query_edge_adapter_QuackNativeBridge_00024_extractErrorMessage(
     JNIEnv* env, jobject, jbyteArray bytes_j) {
   auto msg = parse_message(env, bytes_j);
   if (msg == nullptr) {
@@ -455,7 +455,7 @@ Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_extractErrorMessage(
 // that, we accept PREPARE_RESPONSE only; passing a FETCH_RESPONSE here is
 // a programming error and we surface it as a Java RuntimeException.
 extern "C" JNIEXPORT jboolean JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_needsMoreFetch(
+Java_ai_starlake_query_edge_adapter_QuackNativeBridge_00024_needsMoreFetch(
     JNIEnv* env, jobject, jbyteArray bytes_j) {
   auto msg = parse_message(env, bytes_j);
   if (msg == nullptr) {
@@ -478,7 +478,7 @@ Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_needsMoreFetch(
 }
 
 extern "C" JNIEXPORT jobject JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_extractResultUuid(
+Java_ai_starlake_query_edge_adapter_QuackNativeBridge_00024_extractResultUuid(
     JNIEnv* env, jobject, jbyteArray bytes_j) {
   auto msg = parse_message(env, bytes_j);
   if (msg == nullptr) {
@@ -514,7 +514,7 @@ Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_extractResultUuid(
 //
 // So we mirror that: the Scala driver pumps FETCH until this returns 0.
 extern "C" JNIEXPORT jint JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_fetchResponseChunkCount(
+Java_ai_starlake_query_edge_adapter_QuackNativeBridge_00024_fetchResponseChunkCount(
     JNIEnv* env, jobject, jbyteArray bytes_j) {
   auto msg = parse_message(env, bytes_j);
   if (msg == nullptr) {
@@ -543,7 +543,7 @@ Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_fetchResponseChunkCo
 // the driver pulls names from the PREPARE_RESPONSE once and reuses them
 // for every subsequent FETCH on the same connection.
 extern "C" JNIEXPORT jobjectArray JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_extractColumnNames(
+Java_ai_starlake_query_edge_adapter_QuackNativeBridge_00024_extractColumnNames(
     JNIEnv* env, jobject, jbyteArray bytes_j) {
   auto msg = parse_message(env, bytes_j);
   if (msg == nullptr) {
@@ -801,7 +801,7 @@ ChunkStreamHolder* steal_results_into_holder(JNIEnv* env, duckdb::QuackMessage& 
 } // namespace
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_extractArrowStream(
+Java_ai_starlake_query_edge_adapter_QuackNativeBridge_00024_extractArrowStream(
     JNIEnv* env, jobject, jbyteArray bytes_j) {
   auto msg = parse_message(env, bytes_j);
   if (msg == nullptr) {
@@ -828,7 +828,7 @@ Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_extractArrowStream(
 // a struct of its own and marks this one released, so only the 40-byte shell is left; a stream
 // the import never took still owns its chunks and is released here first.
 extern "C" JNIEXPORT void JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackNativeBridge_00024_freeStreamShell(
+Java_ai_starlake_query_edge_adapter_QuackNativeBridge_00024_freeStreamShell(
     JNIEnv*, jobject, jlong ptr) {
   auto* stream = reinterpret_cast<ArrowArrayStream*>(ptr);
   if (stream == nullptr) {
@@ -884,7 +884,7 @@ jbyteArray serialize_to_jbyte_array(JNIEnv* env, const duckdb::QuackMessage& msg
 } // namespace
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackTestFixtures_00024_serializeSampleConnectionResponse(
+Java_ai_starlake_query_edge_adapter_QuackTestFixtures_00024_serializeSampleConnectionResponse(
     JNIEnv* env, jobject, jstring connection_id_j) {
   try {
     auto connection_id = jstring_to_std(env, connection_id_j);
@@ -900,7 +900,7 @@ Java_ai_starlake_quack_edge_adapter_QuackTestFixtures_00024_serializeSampleConne
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackTestFixtures_00024_serializeSampleErrorResponse(
+Java_ai_starlake_query_edge_adapter_QuackTestFixtures_00024_serializeSampleErrorResponse(
     JNIEnv* env, jobject, jstring message_j) {
   try {
     auto message = jstring_to_std(env, message_j);
@@ -916,7 +916,7 @@ Java_ai_starlake_quack_edge_adapter_QuackTestFixtures_00024_serializeSampleError
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackTestFixtures_00024_serializeSamplePrepareResponse(
+Java_ai_starlake_query_edge_adapter_QuackTestFixtures_00024_serializeSamplePrepareResponse(
     JNIEnv* env,
     jobject,
     jobject result_uuid_j,
@@ -959,7 +959,7 @@ Java_ai_starlake_quack_edge_adapter_QuackTestFixtures_00024_serializeSamplePrepa
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_ai_starlake_quack_edge_adapter_QuackTestFixtures_00024_serializeSampleFetchResponse(
+Java_ai_starlake_query_edge_adapter_QuackTestFixtures_00024_serializeSampleFetchResponse(
     JNIEnv* env, jobject, jboolean with_one_row_one_col_chunk_j) {
   try {
     // v3: chunks travel as a raw blob after the message, built like the server builds them.

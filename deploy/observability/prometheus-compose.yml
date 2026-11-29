@@ -15,7 +15,7 @@ global:
     region: dev
 
 scrape_configs:
-  - job_name: quack-on-demand
+  - job_name: query-on-demand
     static_configs:
       - targets: ['quack:20900']
         labels:

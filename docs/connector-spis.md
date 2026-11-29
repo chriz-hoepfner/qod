@@ -105,7 +105,7 @@ linked binary must accept it.
 
 ## Manager
 
-Implement `ai.starlake.quack.spi.FederatedSourceProvider` and return it from
+Implement `ai.starlake.query.spi.FederatedSourceProvider` and return it from
 `ManagerModule.federatedSourceProviders`; return function classes for the linked node's
 functions from `ManagerModule.functionClasses` as (name, type, class) with class allowed or
 listing. Both are read right after the module is constructed, before `start()`, because pool

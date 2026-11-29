@@ -10,7 +10,7 @@ from .registry import covers
 app = typer.Typer(
     no_args_is_help=True,
     add_completion=False,
-    help="quack-on-demand CLI. Try it: qod serve --demo. Serve your data: qod serve <target>. "
+    help="query-on-demand CLI. Try it: qod serve --demo. Serve your data: qod serve <target>. "
     "Run your deployment: qod start.",
 )
 

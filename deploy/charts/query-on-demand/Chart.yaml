@@ -1,0 +1,24 @@
+apiVersion: v2
+name: query-on-demand
+description: |
+  A production-FlightSQL gateway in front of DuckDB Quack + DuckLake.
+  This chart deploys the manager process which serves the admin REST/UI and
+  the FlightSQL edge, and supervises Quack node pods in the same namespace
+  via the manager's built-in KubernetesQuackBackend.
+type: application
+version: 0.15.2
+appVersion: 0.15.2
+home: https://github.com/starlake-ai/qod
+sources:
+  - https://github.com/starlake-ai/qod
+maintainers:
+  - name: Starlake
+    url: https://starlake.ai
+keywords:
+  - duckdb
+  - ducklake
+  - flightsql
+  - arrow
+  - sql
+  - analytics
+icon: https://raw.githubusercontent.com/starlake-ai/qod/main/assets/icon.png

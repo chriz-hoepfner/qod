@@ -838,7 +838,7 @@ foreach ($section in @((Format-TenantInitSql 'pool' $tenantPoolInitSqlTrusted $t
 }
 Add-ClosedSql $sb $extraSetupSql
 
-# quack-on-demand.nodeFiles.allowLocal, set by every launcher: only the exact string "false" (-ceq is
+# query-on-demand.nodeFiles.allowLocal, set by every launcher: only the exact string "false" (-ceq is
 # case-sensitive like bash's ==) turns DuckDB's external access off, as the last init statements.
 # Mirrors spawn-quack-node.sh, whose comment says why each statement is there; kept equal to
 # NodeFilesConfig.InitStatements, NodeFilesScriptsSpec pins it. On Windows the five paths name no

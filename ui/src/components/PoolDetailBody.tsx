@@ -635,7 +635,7 @@ export default function PoolDetailBody({
               {data.nodes.map(n => (
                 <li key={n.nodeId}>
                   <code>ATTACH 'quack:{n.host}:{n.port}' AS remote (TYPE quack, TOKEN '&lt;token&gt;');</code>
-                  {' - token visible in '}<code>state/quack-on-demand-state.json</code>
+                  {' - token visible in '}<code>state/query-on-demand-state.json</code>
                 </li>
               ))}
             </ul>

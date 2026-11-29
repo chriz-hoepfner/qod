@@ -2,7 +2,7 @@
 
 ## 1. Overview
 
-This directory documents the observability surface of the Quack-on-Demand manager process. Metrics are collected via Micrometer and routed to exactly one sink per process. The active sink is selected by the `quack-on-demand.metrics.sink` key in `application.conf`, overridable at runtime with `QOD_METRICS_SINK`. Supported values are `prometheus`, `aws`, `azure`, `gcp`, and `none`.
+This directory documents the observability surface of the Query-on-Demand manager process. Metrics are collected via Micrometer and routed to exactly one sink per process. The active sink is selected by the `query-on-demand.metrics.sink` key in `application.conf`, overridable at runtime with `QOD_METRICS_SINK`. Supported values are `prometheus`, `aws`, `azure`, `gcp`, and `none`.
 
 ![Grafana Dashboard](grafana.jpg)
 
@@ -18,7 +18,7 @@ Sample Prometheus scrape configuration:
 
 ```yaml
 scrape_configs:
-  - job_name: quack-on-demand
+  - job_name: query-on-demand
     static_configs:
       - targets: ['quack-manager.svc:20900']
     metrics_path: /metrics
@@ -79,7 +79,7 @@ up only the observability containers from this directory:
 
 ```bash
 # Manager somewhere else (example: kube port-forward)
-kubectl -n qod port-forward svc/qod-quack-on-demand 20900:20900 &
+kubectl -n qod port-forward svc/qod-query-on-demand 20900:20900 &
 
 # Just Prometheus + Grafana, scraping the port-forwarded manager
 # via host.docker.internal:20900 (mapped through extra_hosts on Linux,
@@ -108,7 +108,7 @@ When a cloud sink is selected the manager pushes metrics on a fixed cadence (def
 
 | Sink | Set | Required config | Credential source |
 |---|---|---|---|
-| `aws` | `QOD_METRICS_SINK=aws` | `QOD_METRICS_AWS_NAMESPACE` (default `quack-on-demand`) | `DefaultCredentialsProvider` chain - IAM role, env, profile |
+| `aws` | `QOD_METRICS_SINK=aws` | `QOD_METRICS_AWS_NAMESPACE` (default `query-on-demand`) | `DefaultCredentialsProvider` chain - IAM role, env, profile |
 | `azure` | `QOD_METRICS_SINK=azure` | `QOD_METRICS_AZURE_KEY` (Application Insights instrumentation key - **REQUIRED**) | `DefaultAzureCredential` - managed identity, env, CLI |
 | `gcp` | `QOD_METRICS_SINK=gcp` | `QOD_METRICS_GCP_PROJECT_ID` (**REQUIRED**) | ADC - `GOOGLE_APPLICATION_CREDENTIALS`, GCE metadata, gcloud |
 
@@ -153,7 +153,7 @@ Which stack mounts which:
 |---|---|
 | `deploy/docker/docker-compose.yml` (`observability` profile) | `grafana-dashboard-single.json` |
 | Standalone `deploy/observability/docker-compose.yml` (manager elsewhere / port-forward) | `grafana-dashboard-k8s.json` |
-| kind smoke rig (`deploy/charts/quack-on-demand/local-stack-k8s`) | `grafana-dashboard-k8s.json` |
+| kind smoke rig (`deploy/charts/query-on-demand/local-stack-k8s`) | `grafana-dashboard-k8s.json` |
 
 **Import procedure:**
 

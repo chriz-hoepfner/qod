@@ -12,12 +12,22 @@ from qod_cli import launcher
 from qod_cli.launcher import jvm_arch as real_jvm_arch
 from tests import _duckdb_cache
 
-JAR_037 = "quack-on-demand-assembly-0.3.7.jar"
-URL_037 = f"https://github.com/starlake-ai/quack-on-demand/releases/download/v0.3.7/{JAR_037}"
+JAR_037 = "quack-on-demand-assembly-0.3.7.jar"  # released before the rename
+URL_037 = f"https://github.com/starlake-ai/qod/releases/download/v0.3.7/{JAR_037}"
 
 
 def test_jar_name():
     assert launcher.jar_name("0.3.7") == JAR_037
+    # Releases from 0.15.3 on ship the jar under the product's current name.
+    assert launcher.jar_name("0.15.2") == "quack-on-demand-assembly-0.15.2.jar"
+    assert launcher.jar_name("0.15.3") == "query-on-demand-assembly-0.15.3.jar"
+    assert launcher.jar_name("1.0.0") == "query-on-demand-assembly-1.0.0.jar"
+
+
+def test_cached_jar_versions_reads_both_names(tmp_path):
+    (tmp_path / "quack-on-demand-assembly-0.15.2.jar").write_bytes(b"old")
+    (tmp_path / "query-on-demand-assembly-0.15.3.jar").write_bytes(b"new")
+    assert launcher.cached_jar_versions(tmp_path) == ["0.15.2", "0.15.3"]
 
 
 def test_jar_url():
@@ -147,7 +157,7 @@ def test_ensure_jar_sha_mismatch_refuses_and_deletes(tmp_path):
 
 @respx.mock
 def test_latest_release_version():
-    respx.get("https://api.github.com/repos/starlake-ai/quack-on-demand/releases/latest").mock(
+    respx.get("https://api.github.com/repos/starlake-ai/qod/releases/latest").mock(
         return_value=httpx.Response(200, json={"tag_name": "v0.3.7"})
     )
     assert launcher.latest_release_version() == "0.3.7"
@@ -338,7 +348,7 @@ def test_demo_passes_extra_args_to_the_jar(runner, monkeypatch, tmp_path):
 def test_demo_dev_build_falls_back_to_latest_release(runner, monkeypatch, tmp_path):
     from qod_cli.main import app
 
-    jar = tmp_path / "quack-on-demand-assembly-0.3.8.jar"
+    jar = tmp_path / "query-on-demand-assembly-0.3.8.jar"
     jar.write_text("")
     asked = {}
 
@@ -359,7 +369,7 @@ def test_demo_dev_build_falls_back_to_latest_release(runner, monkeypatch, tmp_pa
 def test_demo_version_option_pins_the_jar(runner, monkeypatch, tmp_path):
     from qod_cli.main import app
 
-    jar = tmp_path / "quack-on-demand-assembly-0.9.9.jar"
+    jar = tmp_path / "query-on-demand-assembly-0.9.9.jar"
     jar.write_text("")
     asked = {}
 
@@ -789,7 +799,7 @@ def test_demo_provisions_app_home_and_passes_env(runner, monkeypatch, tmp_path, 
 def test_demo_honors_qod_version_env(runner, monkeypatch, tmp_path):
     from qod_cli.main import app
 
-    jar = tmp_path / "quack-on-demand-assembly-0.4.0.jar"
+    jar = tmp_path / "query-on-demand-assembly-0.4.0.jar"
     jar.write_text("")
     asked = {}
 

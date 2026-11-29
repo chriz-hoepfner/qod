@@ -26,7 +26,7 @@ eq "1 vCPU per 4 GiB" "$(check_sizing 32 128 3 2 12 | grep -c '1 vCPU per 4 GiB'
 eq "worker size parsed" "$(parse_worker_size 4cpu,16g)" "4 16"
 
 mkdir -p "$ETC"
-QOD_IMAGE=starlakeai/quack-on-demand HOST_NAME=h1 WORKER_IDS="1 3" WORKER_CPUS=5 WORKER_MEM_GIB=16 \
+QOD_IMAGE=starlakeai/query-on-demand HOST_NAME=h1 WORKER_IDS="1 3" WORKER_CPUS=5 WORKER_MEM_GIB=16 \
   SPILL_ROOT=/fastdisk/qod-spill DATA_DIR=/var/lib/qod/ducklake POSTGRES=bundled
 write_host_env; load_host_env; render_compose
 y="$(cat "$COMPOSE_FILE")"

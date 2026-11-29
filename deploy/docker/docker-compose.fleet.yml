@@ -71,9 +71,9 @@ services:
         no_proxy:    ${no_proxy:-}
       extra_hosts:
         - "host.docker.internal:host-gateway"
-    image: starlakeai/quack-on-demand:${QOD_VERSION:-latest}
+    image: starlakeai/query-on-demand:${QOD_VERSION:-latest}
     command: [worker]
-    container_name: quack-on-demand-fleet-worker-1
+    container_name: query-on-demand-fleet-worker-1
     restart: unless-stopped
     # qod fleet join stops its node (up to 60 s) before exiting on SIGTERM.
     stop_grace_period: 70s
@@ -96,7 +96,7 @@ services:
 
   fleet-worker-2:
     <<: *fleet-worker
-    container_name: quack-on-demand-fleet-worker-2
+    container_name: query-on-demand-fleet-worker-2
     ports:
       - "21902:21902"
     environment:

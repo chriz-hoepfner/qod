@@ -55,7 +55,7 @@ def _pypi(version: str = VERSION, packagetypes: tuple[str, ...] = ("bdist_wheel"
 
 @pytest.fixture
 def released(tmp_path):
-    jar = _published(tmp_path, f"quack-on-demand-assembly-{VERSION}.jar", b"jar bytes")
+    jar = _published(tmp_path, f"query-on-demand-assembly-{VERSION}.jar", b"jar bytes")
     exes = {arch: _published(tmp_path, f"qod-node-windows-{arch}.exe", arch.encode()) for arch in ("x86_64", "aarch64")}
     return jar, exes
 
@@ -117,15 +117,15 @@ def test_build_manifest_lists_every_published_file(released):
 
 def test_build_manifest_refuses_a_companion_naming_another_sha256(tmp_path, released):
     _, exes = released
-    jar = _published(tmp_path, f"quack-on-demand-assembly-{VERSION}.jar", b"jar bytes", companion="0" * 64)
+    jar = _published(tmp_path, f"query-on-demand-assembly-{VERSION}.jar", b"jar bytes", companion="0" * 64)
     with pytest.raises(release_manifest.ManifestError, match="does not state the sha256"):
         release_manifest.build_manifest(release_manifest.read_pins(), VERSION, "c", jar, exes, _pypi())
 
 
 def test_build_manifest_refuses_another_releases_jar(tmp_path, released):
     _, exes = released
-    jar = _published(tmp_path, "quack-on-demand-assembly-0.13.0.jar", b"old")
-    with pytest.raises(release_manifest.ManifestError, match="not quack-on-demand-assembly-0.13.1.jar"):
+    jar = _published(tmp_path, "query-on-demand-assembly-0.13.0.jar", b"old")
+    with pytest.raises(release_manifest.ManifestError, match="not query-on-demand-assembly-0.13.1.jar"):
         release_manifest.build_manifest(release_manifest.read_pins(), VERSION, "c", jar, exes, _pypi())
 
 

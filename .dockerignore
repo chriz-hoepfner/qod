@@ -44,7 +44,7 @@ docs/TPCH_SF1*
 *.swp
 
 # Existing assembly jar (the build stage produces a fresh one)
-distrib/quack-on-demand-assembly-*.jar
+distrib/query-on-demand-assembly-*.jar
 
 # Starflow projects + DAGs (starflow compose profile)
 starflow
