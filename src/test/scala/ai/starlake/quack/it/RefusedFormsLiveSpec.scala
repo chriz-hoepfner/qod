@@ -148,19 +148,18 @@ class RefusedFormsLiveSpec extends AnyFlatSpec with Matchers with BeforeAndAfter
            |CREATE TABLE acme_db.tpch1.t2 AS SELECT range AS id FROM range(3);
            |CREATE SEQUENCE acme_db.tpch1.s2;
            |""".stripMargin
-      val nodePort = freePort()
-      val backend  = new QuackBackend:
+      val backend = new QuackBackend:
         def allowsLocalFiles = true
 
         private val n          = TrieMap.empty[String, RunningNode]
         def start(s: NodeSpec) = IO {
-          live = LiveQodNode.start(dir, init, nodeId = s.nodeId, keys = keys, port = nodePort)
+          live = LiveQodNode.start(dir, init, nodeId = s.nodeId, keys = keys)
           val r = RunningNode(
             s.nodeId,
             s.poolKey,
             s.role,
             "127.0.0.1",
-            nodePort,
+            live.port,
             live.token,
             Some(1L),
             None,
