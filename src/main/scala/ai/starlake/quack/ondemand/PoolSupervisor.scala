@@ -423,6 +423,41 @@ final class PoolSupervisor(
       staffCache.put(username, CachedStaff(generation, loaded))
       loaded
 
+  /** A tenant's cached policies and the policy generation read before they were loaded. */
+  private final case class CachedTenantPolicies(
+      generation: Long,
+      policies: ai.starlake.quack.edge.authz.TenantPolicies
+  )
+
+  /** Every column and row policy of a tenant's roles, by tenant id: what the node decider keeps a
+    * rename from detaching (AuthzDecider, audit "Schema renames"). Cleared with the effective-set
+    * cache, so every RBAC mutation (a policy write included), a peer's qod_rbac and the snapshot
+    * refresh drop it, and served only under the generation it was loaded in, as `effectiveCache`.
+    */
+  private val tenantPolicyCache
+      : com.github.benmanes.caffeine.cache.Cache[String, CachedTenantPolicies] =
+    com.github.benmanes.caffeine.cache.Caffeine
+      .newBuilder()
+      .expireAfterWrite(java.time.Duration.ofSeconds(EffectiveCacheTtl.toSeconds))
+      .maximumSize(PoolSupervisor.EffectiveCacheMaxEntries)
+      .build[String, CachedTenantPolicies]()
+
+  /** The column and row policies of every role of `tenantId` (none for an unknown tenant). Reads
+    * the control plane on a miss; a store failure is thrown.
+    */
+  def tenantPolicies(tenantId: String): ai.starlake.quack.edge.authz.TenantPolicies =
+    val generation = policyVersions.generation
+    val cached     = tenantPolicyCache.getIfPresent(tenantId)
+    if cached != null && cached.generation == generation then cached.policies
+    else
+      val roles  = store.listRoles(tenantId)
+      val loaded = ai.starlake.quack.edge.authz.TenantPolicies(
+        roles.flatMap(r => store.listColumnPolicies(r.id)),
+        roles.flatMap(r => store.listRowPolicies(r.id))
+      )
+      tenantPolicyCache.put(tenantId, CachedTenantPolicies(generation, loaded))
+      loaded
+
   /** Drop every cached `EffectiveSet` and reload the tenants' policy versions and the users' S3
     * credentials, without broadcasting. Used by [[restore]] and by peer notification handlers:
     * broadcasting from those paths would echo forever across replicas. Every RBAC mutator (the
@@ -448,6 +483,7 @@ final class PoolSupervisor(
     policyVersions.advance()
     effectiveCache.invalidateAll()
     staffCache.invalidateAll()
+    tenantPolicyCache.invalidateAll()
     policyVersions.publish(versions)
     userS3.publish(credentials)
 

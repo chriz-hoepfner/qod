@@ -107,6 +107,33 @@
   the owner's own identity, also after a session resolves its grants again on a policy-version
   move. A narrowed set's session context digest and policy snapshot key include the owner's role
   and group lists, so two tokens whose owners differ never share a cached verdict or snapshot.
+- **A rename, drop or retype can no longer detach or subvert a column or row policy.** Policies
+  match tables and columns by name, and a principal holding none of them could change what they
+  name: a migrator role or a tenant admin with DDL rights (DDL alone, no read, was enough) ran
+  `ALTER TABLE t RENAME COLUMN ssn TO ssn2` or `ALTER TABLE t RENAME TO t2`, and the policy holders
+  then read the new name with no mask, deny or row filter wherever a grant covered it (`*.*.*`
+  included); or dropped a row predicate's column and added one of that name with a default of
+  their choosing, or rewrote it with `ALTER COLUMN region TYPE VARCHAR USING 'EU'`, and the
+  predicate then passed every row. qod-node now describes what an `ALTER` renames (a table, a
+  view, a column or a nested field), drops (a column or a nested field) or retypes (with or
+  without `USING`), and the decider refuses it to every principal but superusers, in QoD and OPA
+  modes alike:
+  - a rename of a table or view that a policy of the tenant names exactly (a policy whose table is
+    `*` still covers the new name): `QoD: table <t> is named by a policy; a superuser must rename
+    it`;
+  - a rename, drop or retype of a column a column policy covering the table names (wildcard scopes
+    included): `QoD: column <t>.<c> is named by a policy; a superuser must drop it`;
+  - a rename, drop or retype of any column of a table a row policy covers, since its predicate
+    binds the table's columns by name: `QoD: column <t>.<c> of a table a row policy covers cannot be
+    retyped; a superuser must do it`.
+
+  Every other `ALTER TABLE` stays allowed: `ADD COLUMN` and `ADD FIELD` cannot reuse a live name,
+  and defaults, `NOT NULL`, constraints, comments, partitioning, sort order and table options
+  change no stored value. A superuser's change is allowed as before, and leaves the policies naming
+  the old names and types: re-scope them yourself, or the mask, deny or row filter stops applying
+  (a mask whose type no longer matches its column refuses every read of it). Restart every node
+  after upgrading: a node started before it describes none of these changes, so it keeps allowing
+  them.
 
 ## 0.15.2
 

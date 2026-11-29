@@ -12,11 +12,13 @@ import ai.starlake.quack.edge.opa.{
   OpaTarget,
   OpaUser
 }
+import ai.starlake.quack.edge.policy.PolicyCoverage
 import ai.starlake.quack.edge.sql.GrantMatch
 import ai.starlake.quack.model.{PoolKey, Tenant, TenantAcl, TenantDb, TenantDbKind}
 import ai.starlake.quack.ondemand.auth.TokenRestriction
 import ai.starlake.quack.ondemand.branch.BranchNames
 import ai.starlake.quack.ondemand.rbac.{Attenuation, EffectiveSet}
+import ai.starlake.quack.ondemand.state.{RoleColumnPolicy, RoleRowPolicy}
 
 import ai.starlake.sql.IdentifierFold
 import com.typesafe.scalalogging.LazyLogging
@@ -31,6 +33,14 @@ enum Decision:
   case Refuse(reason: String)
   case Unavailable(reason: String)
 
+/** Every column and row policy of one tenant, of every role: what the rename rule of
+  * [[AuthzDecider]] keeps from being detached.
+  */
+final case class TenantPolicies(
+    columnPolicies: List[RoleColumnPolicy],
+    rowPolicies: List[RoleRowPolicy]
+)
+
 /** Who asks: the principal the verified handle names, and the context its replica minted it with
   * ([[MintedHandles]]); None for superusers and the system principal, who need none.
   */
@@ -41,12 +51,13 @@ final case class DecidePrincipal(principal: NodePrincipal, context: Option[Decid
   * ([[ScreenDescription]]), for the principal of its handle.
   *
   * Order: superusers and the system principal are allowed; then the rules that hold whatever the
-  * grants say (DuckLake catalog metadata, the protected kinds' DDL, the system catalog, function
-  * and setting classes, control steps); then every file location (`LocationChecker` on the
-  * principal's rules: its own S3 credential scopes, the pool tenant's folders, read once and only
-  * when a location needs them); then a branch-only token's writes, and file writes under a token's
-  * verb ceiling; then the objects, by QoD grants (always: decision 5) or by the tenant's OPA
-  * policy. Local rules first, so OPA is never asked about a statement QoD refuses.
+  * grants say (DuckLake catalog metadata, the protected kinds' DDL, the system catalog, renames of
+  * what a policy of the pool's tenant names, function and setting classes, control steps); then
+  * every file location (`LocationChecker` on the principal's rules: its own S3 credential scopes,
+  * the pool tenant's folders, read once and only when a location needs them); then a branch-only
+  * token's writes, and file writes under a token's verb ceiling; then the objects, by QoD grants
+  * (always: decision 5) or by the tenant's OPA policy. Local rules first, so OPA is never asked
+  * about a statement QoD refuses.
   *
   * Reasons carry no `"QoD: "` prefix; the node adds it.
   */
@@ -55,6 +66,7 @@ final class AuthzDecider(
     tenantCatalogs: String => Set[String],
     poolCatalog: PoolKey => Option[String],
     parentPoolsOf: PoolKey => List[String],
+    tenantPolicies: String => TenantPolicies,
     locations: LocationRulesSource,
     opa: OpaAuthorizer,
     opaCfg: OpaConfig,
@@ -103,6 +115,7 @@ final class AuthzDecider(
       val writes     = d.objects.exists(writesData) || writesFile
       for
         _ <- all(d.objects)(alwaysOnObject)
+        _ <- renamesOfPolicyTargets(ctx, d)
         _ <- all(d.objects)(historyUnderPolicies(ctx, _))
         _ <- all(d.functions)(alwaysOnFunction)
         _ <- statementTextUnderPolicies(ctx, d)
@@ -229,6 +242,83 @@ final class AuthzDecider(
             "available to principals with column or row policies"
         )
       case None => Pass
+
+  /** A rename, drop or retype of what a column or row policy of the pool's tenant names or covers,
+    * whoever holds the policy (audit "Schema renames"): policies match tables and columns by name,
+    * so a rename would leave a policy naming nothing and its holders reading the new name raw under
+    * any grant that covers it, and a row predicate binds the table's columns by name, so dropping
+    * one of them and adding a column of that name, or retyping one (`USING` rewrites every value),
+    * would hand the predicate data of the writer's choosing. Refused, permanently, for every
+    * principal the decider judges (superusers and the system principal never reach it: a superuser
+    * who changes them re-scopes the policies themselves), in qod and OPA modes alike:
+    *   - a table or view rename, when a policy names that very object (a policy whose table part is
+    *     `*` covers it under its new name too);
+    *   - a rename, drop or retype of a column or of a nested field below it, when a column policy
+    *     covering the table names that column, or when a row policy covers the table at all.
+    *
+    * The tenant's policies are read only for a statement that renames, drops or retypes.
+    */
+  private def renamesOfPolicyTargets(ctx: DecideContext, d: Description): Step =
+    val renames = d.objects.flatMap(o => o.rename.map(o -> _))
+    val changes = d.objects.flatMap(o => o.change.map(o -> _))
+    changes.find((_, c) => !ChangeKinds.contains(c.kind)) match
+      case Some((_, c)) => refuse(s"the description names an unknown change '${c.kind}'")
+      case None if renames.isEmpty && changes.isEmpty => Pass
+      case None                                       =>
+        readPolicies(ctx.poolKey.tenant).flatMap { tp =>
+          def covers(c: String, s: String, t: String, o: DescribedObject) =
+            PolicyCoverage.covers(c, s, t, o.catalog, o.schema, o.name)
+          def exact(t: String) = t != RoleColumnPolicy.Wildcard
+          // A column change: its verb as the refusal states it ("renamed", "dropped", "retyped").
+          def column(o: DescribedObject, column: String, act: String, past: String): Step =
+            val masked = tp.columnPolicies.exists(p =>
+              IdentifierFold.same(p.columnName, column) &&
+                covers(p.catalogName, p.schemaName, p.tableName, o)
+            )
+            val filtered =
+              tp.rowPolicies.exists(p => covers(p.catalogName, p.schemaName, p.tableName, o))
+            if masked then
+              refuse(
+                s"column ${o.qualified}.$column is named by a policy; a superuser must $act it"
+              )
+            else if filtered then
+              refuse(
+                s"column ${o.qualified}.$column of a table a row policy covers cannot be $past; " +
+                  "a superuser must do it"
+              )
+            else Pass
+          val renamed = all(renames) { (o, r) =>
+            r.column match
+              case None =>
+                val named =
+                  tp.columnPolicies.exists(p =>
+                    exact(p.tableName) && covers(p.catalogName, p.schemaName, p.tableName, o)
+                  ) || tp.rowPolicies.exists(p =>
+                    exact(p.tableName) && covers(p.catalogName, p.schemaName, p.tableName, o)
+                  )
+                val what = if o.kind.contains("view") then "view" else "table"
+                if named then
+                  refuse(s"$what ${o.qualified} is named by a policy; a superuser must rename it")
+                else Pass
+              case Some(c) => column(o, c, "rename", "renamed")
+          }
+          renamed.flatMap(_ =>
+            all(changes) { (o, c) =>
+              if c.kind == "set_type" then column(o, c.column, "retype", "retyped")
+              else column(o, c.column, "drop", "dropped")
+            }
+          )
+        }
+
+  /** The pool tenant's policies; a store failure, as thrown, makes the decision unavailable. */
+  private def readPolicies(tenantId: String): Either[Decision, TenantPolicies] =
+    try Right(tenantPolicies(tenantId))
+    catch
+      case NonFatal(e) =>
+        logger.warn(
+          s"authz decide: policies of tenant $tenantId unreadable (${e.getClass.getSimpleName})"
+        )
+        Left(Decision.Unavailable(PoliciesUnavailable))
 
   /** The functions that show the statement text the node runs (owner ruling D30): the gateway
     * rewrites a policy holder's statement with the policies' mask expressions and row predicates,
@@ -527,6 +617,12 @@ object AuthzDecider:
 
   /** The location rules threw while being read (a store failure): the decision is unavailable. */
   val RulesUnavailable: String = "the location rules could not be read; retry"
+
+  /** The tenant's column and row policies threw while being read, for a rename: unavailable. */
+  val PoliciesUnavailable: String = "the tenant's policies could not be read; retry"
+
+  /** The `change` kinds of an alter's description: a column or nested field dropped, a retype. */
+  val ChangeKinds: Set[String] = Set("drop_column", "drop_field", "set_type")
 
   /** RoutedExecutor's branch-only refusal, word for word. */
   val WriteRequiresBranch: String =

@@ -68,6 +68,39 @@ class DescriptionSpec extends AnyFlatSpec with Matchers:
       Right(List((false, false)))
   }
 
+  it should "read an alter's rename member, absent as None" in {
+    def renaming(member: String) =
+      Example.replace("\"name\":\"t\",", s"\"name\":\"t\",\"rename\":$member,")
+    def renameOf(member: String) =
+      Description.decode(bytes(renaming(member))).map(_.objects.map(_.rename))
+    renameOf("""{"to":"t2"}""") shouldBe Right(List(Some(DescribedRename("t2", None, Nil))))
+    renameOf("""{"column":"ssn","to":"ssn2"}""") shouldBe
+      Right(List(Some(DescribedRename("ssn2", Some("ssn"), Nil))))
+    renameOf("""{"column":"s","field":["a","b"],"to":"c"}""") shouldBe
+      Right(List(Some(DescribedRename("c", Some("s"), List("a", "b")))))
+    Description.decode(bytes(Example)).map(_.objects.map(_.rename)) shouldBe Right(List(None))
+    // A rename names its new name: one without is malformed, never read as no rename.
+    Description.decode(bytes(renaming("""{"column":"ssn"}"""))).isLeft shouldBe true
+    Description.decode(bytes(renaming("true"))).isLeft shouldBe true
+  }
+
+  it should "read an alter's change member, absent as None" in {
+    def changing(member: String) =
+      Example.replace("\"name\":\"t\",", s"\"change\":$member,\"name\":\"t\",")
+    def changeOf(member: String) =
+      Description.decode(bytes(changing(member))).map(_.objects.map(_.change))
+    changeOf("""{"column":"region","kind":"drop_column"}""") shouldBe
+      Right(List(Some(DescribedChange("drop_column", "region", Nil))))
+    changeOf("""{"column":"s","field":["a"],"kind":"drop_field"}""") shouldBe
+      Right(List(Some(DescribedChange("drop_field", "s", List("a")))))
+    changeOf("""{"column":"region","kind":"set_type"}""") shouldBe
+      Right(List(Some(DescribedChange("set_type", "region", Nil))))
+    Description.decode(bytes(Example)).map(_.objects.map(_.change)) shouldBe Right(List(None))
+    // A change names its column and its kind: one without either is malformed.
+    Description.decode(bytes(changing("""{"kind":"drop_column"}"""))).isLeft shouldBe true
+    Description.decode(bytes(changing("""{"column":"region"}"""))).isLeft shouldBe true
+  }
+
   it should "refuse another version, a missing field, and what is not JSON" in {
     Description.decode(bytes(Example.replace("\"v\":1", "\"v\":2"))).isLeft shouldBe true
     Description.decode(bytes(Example.replace(",\"v\":1", ""))).isLeft shouldBe true
