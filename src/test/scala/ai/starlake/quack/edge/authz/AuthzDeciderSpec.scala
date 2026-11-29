@@ -1217,8 +1217,8 @@ class AuthzDeciderSpec extends AnyFlatSpec with Matchers:
   private val AcmePolicies =
     Map("acme" -> TenantPolicies(List(SsnMask, WildcardMask, ViewMask), List(RegionRow)))
 
-  private def namedByPolicy(what: String) =
-    s"$what is named by a policy; a superuser must rename it"
+  private def namedByPolicy(what: String, act: String = "rename") =
+    s"$what is named by a policy; a superuser must $act it"
 
   "a rename of a table a tenant policy names" should "be refused to a principal without the policy" in {
     val f = new Fixture(policies = AcmePolicies)
@@ -1277,17 +1277,82 @@ class AuthzDeciderSpec extends AnyFlatSpec with Matchers:
     // would rebind it.
     refused(
       renaming("ledger", "region_old", column = Some("region")),
-      "column acme_lake.staging.ledger.region is on a table a row policy covers; a superuser must " +
-        "rename it",
+      rowCovered("ledger.region", "renamed"),
       f = f
     )
     refused(
       renaming("ledger", "amount2", column = Some("amount")),
-      "column acme_lake.staging.ledger.amount is on a table a row policy covers; a superuser must " +
-        "rename it",
+      rowCovered("ledger.amount", "renamed"),
       f = f
     )
   }
+
+  private def rowCovered(column: String, past: String) =
+    s"column acme_lake.staging.$column of a table a row policy covers cannot be $past; a superuser " +
+      "must do it"
+
+  private def changing(
+      name: String,
+      kind: String,
+      column: String,
+      field: List[String] = Nil,
+      catalog: String = "acme_lake",
+      schema: String = "staging"
+  ) = plan(objects =
+    List(
+      obj(name, access = "alter", catalog = catalog, schema = schema)
+        .copy(change = Some(DescribedChange(kind, column, field)))
+    )
+  )
+
+  "a drop or retype of a column of a table a row policy covers" should "be refused, whatever the column" in {
+    val f = new Fixture(policies = AcmePolicies)
+    // Dropping the predicate's column and adding one of that name, or retyping it (USING rewrites
+    // every value), would hand the predicate data of the writer's choosing.
+    refused(
+      changing("ledger", "drop_column", "region"),
+      rowCovered("ledger.region", "dropped"),
+      f = f
+    )
+    refused(changing("ledger", "set_type", "region"), rowCovered("ledger.region", "retyped"), f = f)
+    refused(changing("ledger", "set_type", "amount"), rowCovered("ledger.amount", "retyped"), f = f)
+    refused(
+      changing("ledger", "drop_field", "s", List("a")),
+      rowCovered("ledger.s", "dropped"),
+      f = f
+    )
+  }
+
+  "a drop or retype of a column a column policy names" should "be refused, wildcard scopes included" in {
+    val f = new Fixture(policies = AcmePolicies)
+    refused(
+      changing("accounts", "drop_column", "ssn"),
+      namedByPolicy("column acme_lake.staging.accounts.ssn", "drop"),
+      f = f
+    )
+    refused(
+      changing("anything", "set_type", "email"),
+      namedByPolicy("column acme_lake.staging.anything.email", "retype"),
+      f = f
+    )
+    refused(
+      changing("accounts", "drop_field", "ssn", List("a")),
+      namedByPolicy("column acme_lake.staging.accounts.ssn", "drop"),
+      f = f
+    )
+    // Another column of a table only a column policy covers is not the policy's.
+    allow(changing("accounts", "drop_column", "name"), f = f)
+    allow(changing("accounts", "set_type", "name"), f = f)
+    // A table no policy covers.
+    allow(changing("plain", "drop_column", "region"), f = f)
+  }
+
+  "an unknown change kind" should "be refused as a malformed description" in
+    refused(
+      changing("plain", "truncate", "region"),
+      "the description names an unknown change 'truncate'",
+      f = new Fixture(policies = AcmePolicies)
+    )
 
   "an ALTER that renames nothing" should "never read the tenant's policies" in {
     val f = new Fixture(policies = AcmePolicies)
@@ -1295,6 +1360,8 @@ class AuthzDeciderSpec extends AnyFlatSpec with Matchers:
     f.policyReads.get shouldBe 0
     allow(renaming("plain", "plain2"), f = f)
     f.policyReads.get shouldBe 1
+    allow(changing("plain", "set_type", "v"), f = f)
+    f.policyReads.get shouldBe 2
   }
 
   "a rename under policies the control plane cannot read" should "be unavailable, retryably" in {
@@ -1323,6 +1390,10 @@ class AuthzDeciderSpec extends AnyFlatSpec with Matchers:
       OpaAlice,
       renaming("orders", "c2", column = Some("card"), catalog = "opaco_lake", schema = "main")
     ) shouldBe Decision.Refuse(namedByPolicy("column opaco_lake.main.orders.card"))
+    f.decider.decidePlan(
+      OpaAlice,
+      changing("orders", "set_type", "card", catalog = "opaco_lake", schema = "main")
+    ) shouldBe Decision.Refuse(namedByPolicy("column opaco_lake.main.orders.card", "retype"))
     f.opaBodies shouldBe empty
     // A rename no policy names goes to OPA, which allows it.
     f.decider.decidePlan(

@@ -1,0 +1,1 @@
+ALTER TABLE st DROP COLUMN s.a

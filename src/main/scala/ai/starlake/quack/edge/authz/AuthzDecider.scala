@@ -243,54 +243,72 @@ final class AuthzDecider(
         )
       case None => Pass
 
-  /** A rename of what a column or row policy of the pool's tenant names, whoever holds the policy
-    * (audit "Schema renames"): policies match tables and columns by name, so a rename would leave a
-    * policy naming nothing and its holders reading the new name raw under any grant that covers it.
-    * Refused, permanently, for every principal the decider judges (superusers and the system
-    * principal never reach it: a superuser who renames re-scopes the policies themselves), in qod
-    * and OPA modes alike. A table or view rename is refused when a policy names that very object (a
-    * policy whose table part is `*` covers it under its new name too); a column or nested field
-    * rename when a column policy covering the table names that column, or when a row policy covers
-    * the table at all, since its predicate binds the table's columns by name. The tenant's policies
-    * are read only for a statement that renames.
+  /** A rename, drop or retype of what a column or row policy of the pool's tenant names or covers,
+    * whoever holds the policy (audit "Schema renames"): policies match tables and columns by name,
+    * so a rename would leave a policy naming nothing and its holders reading the new name raw under
+    * any grant that covers it, and a row predicate binds the table's columns by name, so dropping
+    * one of them and adding a column of that name, or retyping one (`USING` rewrites every value),
+    * would hand the predicate data of the writer's choosing. Refused, permanently, for every
+    * principal the decider judges (superusers and the system principal never reach it: a superuser
+    * who changes them re-scopes the policies themselves), in qod and OPA modes alike:
+    *   - a table or view rename, when a policy names that very object (a policy whose table part is
+    *     `*` covers it under its new name too);
+    *   - a rename, drop or retype of a column or of a nested field below it, when a column policy
+    *     covering the table names that column, or when a row policy covers the table at all.
+    *
+    * The tenant's policies are read only for a statement that renames, drops or retypes.
     */
   private def renamesOfPolicyTargets(ctx: DecideContext, d: Description): Step =
     val renames = d.objects.flatMap(o => o.rename.map(o -> _))
-    if renames.isEmpty then Pass
-    else
-      readPolicies(ctx.poolKey.tenant).flatMap { tp =>
-        def covers(c: String, s: String, t: String, o: DescribedObject) =
-          PolicyCoverage.covers(c, s, t, o.catalog, o.schema, o.name)
-        def exact(t: String) = t != RoleColumnPolicy.Wildcard
-        all(renames) { (o, r) =>
-          r.column match
-            case None =>
-              val named =
-                tp.columnPolicies.exists(p =>
-                  exact(p.tableName) && covers(p.catalogName, p.schemaName, p.tableName, o)
-                ) || tp.rowPolicies.exists(p =>
-                  exact(p.tableName) && covers(p.catalogName, p.schemaName, p.tableName, o)
-                )
-              val what = if o.kind.contains("view") then "view" else "table"
-              if named then refuse(s"$what ${o.qualified} is named by a policy; $RenameBySuperuser")
-              else Pass
-            case Some(column) =>
-              val masked = tp.columnPolicies.exists(p =>
-                IdentifierFold.same(p.columnName, column) &&
-                  covers(p.catalogName, p.schemaName, p.tableName, o)
+    val changes = d.objects.flatMap(o => o.change.map(o -> _))
+    changes.find((_, c) => !ChangeKinds.contains(c.kind)) match
+      case Some((_, c)) => refuse(s"the description names an unknown change '${c.kind}'")
+      case None if renames.isEmpty && changes.isEmpty => Pass
+      case None                                       =>
+        readPolicies(ctx.poolKey.tenant).flatMap { tp =>
+          def covers(c: String, s: String, t: String, o: DescribedObject) =
+            PolicyCoverage.covers(c, s, t, o.catalog, o.schema, o.name)
+          def exact(t: String) = t != RoleColumnPolicy.Wildcard
+          // A column change: its verb as the refusal states it ("renamed", "dropped", "retyped").
+          def column(o: DescribedObject, column: String, act: String, past: String): Step =
+            val masked = tp.columnPolicies.exists(p =>
+              IdentifierFold.same(p.columnName, column) &&
+                covers(p.catalogName, p.schemaName, p.tableName, o)
+            )
+            val filtered =
+              tp.rowPolicies.exists(p => covers(p.catalogName, p.schemaName, p.tableName, o))
+            if masked then
+              refuse(
+                s"column ${o.qualified}.$column is named by a policy; a superuser must $act it"
               )
-              val filtered =
-                tp.rowPolicies.exists(p => covers(p.catalogName, p.schemaName, p.tableName, o))
-              if masked then
-                refuse(s"column ${o.qualified}.$column is named by a policy; $RenameBySuperuser")
-              else if filtered then
-                refuse(
-                  s"column ${o.qualified}.$column is on a table a row policy covers; " +
-                    RenameBySuperuser
-                )
-              else Pass
+            else if filtered then
+              refuse(
+                s"column ${o.qualified}.$column of a table a row policy covers cannot be $past; " +
+                  "a superuser must do it"
+              )
+            else Pass
+          val renamed = all(renames) { (o, r) =>
+            r.column match
+              case None =>
+                val named =
+                  tp.columnPolicies.exists(p =>
+                    exact(p.tableName) && covers(p.catalogName, p.schemaName, p.tableName, o)
+                  ) || tp.rowPolicies.exists(p =>
+                    exact(p.tableName) && covers(p.catalogName, p.schemaName, p.tableName, o)
+                  )
+                val what = if o.kind.contains("view") then "view" else "table"
+                if named then
+                  refuse(s"$what ${o.qualified} is named by a policy; a superuser must rename it")
+                else Pass
+              case Some(c) => column(o, c, "rename", "renamed")
+          }
+          renamed.flatMap(_ =>
+            all(changes) { (o, c) =>
+              if c.kind == "set_type" then column(o, c.column, "retype", "retyped")
+              else column(o, c.column, "drop", "dropped")
+            }
+          )
         }
-      }
 
   /** The pool tenant's policies; a store failure, as thrown, makes the decision unavailable. */
   private def readPolicies(tenantId: String): Either[Decision, TenantPolicies] =
@@ -603,8 +621,8 @@ object AuthzDecider:
   /** The tenant's column and row policies threw while being read, for a rename: unavailable. */
   val PoliciesUnavailable: String = "the tenant's policies could not be read; retry"
 
-  /** How a refused rename of a policy's target ends (the node prefixes `QoD: `). */
-  private val RenameBySuperuser: String = "a superuser must rename it"
+  /** The `change` kinds of an alter's description: a column or nested field dropped, a retype. */
+  val ChangeKinds: Set[String] = Set("drop_column", "drop_field", "set_type")
 
   /** RoutedExecutor's branch-only refusal, word for word. */
   val WriteRequiresBranch: String =

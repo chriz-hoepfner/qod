@@ -109,10 +109,15 @@ class DescriptionContractSpec extends AnyFlatSpec with Matchers:
     "ddl_drop_secure_view"    -> Refuse("drop secure view memory.main.sv is superuser-only"),
     "ddl_drop_table"          -> lacks("memory.main.n0:drop"),
     "ddl_replace_secure_view" -> Refuse("create secure view memory.main.sv is superuser-only"),
-    // renames: no policy of the tenant names t or st, so the grants decide
-    "ddl_rename_column" -> lacks("memory.main.t:alter"),
-    "ddl_rename_field"  -> lacks("memory.main.st:alter"),
-    "ddl_rename_table"  -> lacks("memory.main.t:alter"),
+    // renames, drops and retypes: no policy of the tenant names t or st, so the grants decide
+    "ddl_drop_column"    -> lacks("memory.main.t:alter"),
+    "ddl_drop_field"     -> lacks("memory.main.st:alter"),
+    "ddl_rename_column"  -> lacks("memory.main.t:alter"),
+    "ddl_rename_field"   -> lacks("memory.main.st:alter"),
+    "ddl_rename_table"   -> lacks("memory.main.t:alter"),
+    "ddl_set_data_type"  -> lacks("memory.main.t:alter"),
+    "ddl_set_default"    -> lacks("memory.main.t:alter"),
+    "ddl_set_type_using" -> lacks("memory.main.t:alter"),
     // writes
     "delete_returning"           -> Allow,
     "delete_where"               -> Allow,
@@ -377,6 +382,16 @@ class DescriptionContractSpec extends AnyFlatSpec with Matchers:
     renameOf("ddl_rename_field") shouldBe List(Some(DescribedRename("c", Some("s"), List("a"))))
     renameOf("ddl_alter_view") shouldBe List(Some(DescribedRename("pv2", None, Nil)))
     renameOf("ddl_alter_table") shouldBe List(None)
+  }
+
+  it should "carry what it drops or retypes, and nothing for any other change" in {
+    def changeOf(name: String) = decoded(goldens(name)).objects.map(_.change)
+    changeOf("ddl_drop_column") shouldBe List(Some(DescribedChange("drop_column", "v", Nil)))
+    changeOf("ddl_drop_field") shouldBe List(Some(DescribedChange("drop_field", "s", List("a"))))
+    changeOf("ddl_set_type_using") shouldBe List(Some(DescribedChange("set_type", "v", Nil)))
+    changeOf("ddl_set_data_type") shouldBe List(Some(DescribedChange("set_type", "id", Nil)))
+    List("ddl_alter_table", "ddl_set_default", "ddl_rename_column", "ddl_rename_table")
+      .foreach(name => withClue(name)(changeOf(name) shouldBe List(None)))
   }
 
   "a golden read through a secure view" should "decide on the view's grant alone" in {

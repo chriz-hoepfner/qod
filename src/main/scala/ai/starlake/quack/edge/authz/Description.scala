@@ -13,8 +13,9 @@ import java.nio.charset.StandardCharsets
   * column read, by a name it had at that snapshot and has no longer. `dropped`: a table dropped
   * since, described under its last live name; `replaced`: a table replaced since (CREATE OR
   * REPLACE), described under the name of the table that replaced it. Each on the wire only when
-  * true. `rename`: on an `alter` that renames the object or one of its columns, what it renames (on
-  * the wire only then).
+  * true. `rename`: on an `alter` that renames the object or one of its columns, what it renames;
+  * `change`: on an `alter` that drops or retypes a column or a nested field, what it changes. Each
+  * on the wire only then.
   */
 final case class DescribedObject(
     kind: String,
@@ -28,7 +29,8 @@ final case class DescribedObject(
     renamed: Boolean = false,
     dropped: Boolean = false,
     replaced: Boolean = false,
-    rename: Option[DescribedRename] = None
+    rename: Option[DescribedRename] = None,
+    change: Option[DescribedChange] = None
 ):
   def qualified: String =
     if kind == "schema" then s"$catalog.$schema" else s"$catalog.$schema.$name"
@@ -38,6 +40,12 @@ final case class DescribedObject(
   * path below `column`.
   */
 final case class DescribedRename(to: String, column: Option[String], field: List[String])
+
+/** What an `alter` drops or retypes (its object's `change` member): `kind` `drop_column`,
+  * `drop_field` or `set_type` (with or without `USING`), of the column `column` or, with `field`
+  * non-empty, of the nested field at that path below it.
+  */
+final case class DescribedChange(kind: String, column: String, field: List[String])
 
 /** One function a bound plan calls (`functions[]`). `args`: for a file reader (a `File` function,
   * the names of native/qod-node/file-functions.txt) its resolved locations, None for a NULL; empty
@@ -87,6 +95,14 @@ object Description:
     yield DescribedRename(to, column, field)
   }
 
+  given Decoder[DescribedChange] = Decoder.instance { c =>
+    for
+      kind   <- c.get[String]("kind")
+      column <- c.get[String]("column")
+      field  <- c.getOrElse[List[String]]("field")(Nil)
+    yield DescribedChange(kind, column, field)
+  }
+
   given Decoder[DescribedObject] = Decoder.instance { c =>
     for
       kind        <- c.get[String]("kind")
@@ -101,6 +117,7 @@ object Description:
       dropped     <- c.getOrElse[Boolean]("dropped")(false)
       replaced    <- c.getOrElse[Boolean]("replaced")(false)
       rename      <- c.get[Option[DescribedRename]]("rename")
+      change      <- c.get[Option[DescribedChange]]("change")
     yield DescribedObject(
       kind,
       access,
@@ -113,7 +130,8 @@ object Description:
       renamed,
       dropped,
       replaced,
-      rename
+      rename,
+      change
     )
   }
 

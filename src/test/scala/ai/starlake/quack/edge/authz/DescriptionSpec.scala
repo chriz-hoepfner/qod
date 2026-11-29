@@ -84,6 +84,23 @@ class DescriptionSpec extends AnyFlatSpec with Matchers:
     Description.decode(bytes(renaming("true"))).isLeft shouldBe true
   }
 
+  it should "read an alter's change member, absent as None" in {
+    def changing(member: String) =
+      Example.replace("\"name\":\"t\",", s"\"change\":$member,\"name\":\"t\",")
+    def changeOf(member: String) =
+      Description.decode(bytes(changing(member))).map(_.objects.map(_.change))
+    changeOf("""{"column":"region","kind":"drop_column"}""") shouldBe
+      Right(List(Some(DescribedChange("drop_column", "region", Nil))))
+    changeOf("""{"column":"s","field":["a"],"kind":"drop_field"}""") shouldBe
+      Right(List(Some(DescribedChange("drop_field", "s", List("a")))))
+    changeOf("""{"column":"region","kind":"set_type"}""") shouldBe
+      Right(List(Some(DescribedChange("set_type", "region", Nil))))
+    Description.decode(bytes(Example)).map(_.objects.map(_.change)) shouldBe Right(List(None))
+    // A change names its column and its kind: one without either is malformed.
+    Description.decode(bytes(changing("""{"kind":"drop_column"}"""))).isLeft shouldBe true
+    Description.decode(bytes(changing("""{"column":"region"}"""))).isLeft shouldBe true
+  }
+
   it should "refuse another version, a missing field, and what is not JSON" in {
     Description.decode(bytes(Example.replace("\"v\":1", "\"v\":2"))).isLeft shouldBe true
     Description.decode(bytes(Example.replace(",\"v\":1", ""))).isLeft shouldBe true
