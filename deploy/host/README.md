@@ -3,7 +3,7 @@
 To run QoD on one host as containers instead (the manager and its fleet workers from the one
 image, under Docker), see [container/](container/README.md).
 
-This folder runs the quack-on-demand manager under systemd with every installed release side by
+This folder runs the query-on-demand manager under systemd with every installed release side by
 side and one pin file choosing which one runs. Switching versions, and switching back, is "write
 the pin, restart": no unit edit, no `daemon-reload`, and no network at restart.
 
@@ -16,7 +16,7 @@ the pin, restart": no unit edit, no `daemon-reload`, and no network at restart.
 | `/etc/qod/version.env` | root, 0644 | the pin: `QOD_VERSION=<version>` |
 | `/etc/qod/qod.env` | root, 0600 | the manager's settings (`QOD_PG_*`, ...), required |
 | `/etc/systemd/system/qod-manager.service` | root | the unit, never edited after install |
-| `~qod/.cache/qod/` | qod | jars (`jars/quack-on-demand-assembly-<version>.jar`), a Java runtime when the host has none (`jre-25/`), DuckDB (`duckdb/<release>/`) |
+| `~qod/.cache/qod/` | qod | jars (`jars/query-on-demand-assembly-<version>.jar`), a Java runtime when the host has none (`jre-25/`), DuckDB (`duckdb/<release>/`) |
 | `~qod/.duckdb/extensions/` | qod | the DuckDB extensions nodes install |
 | `~qod/.local/share/qod/` | qod | the manager's state (DuckLake data, certs) |
 

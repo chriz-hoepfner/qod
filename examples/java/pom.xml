@@ -4,18 +4,18 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
 
-  <groupId>ai.starlake.quack</groupId>
-  <artifactId>quack-on-demand-java-example</artifactId>
+  <groupId>ai.starlake.query</groupId>
+  <artifactId>query-on-demand-java-example</artifactId>
   <version>1.0.0</version>
   <packaging>jar</packaging>
-  <description>FlightSQL query client for Quack-on-Demand, in Java over the Arrow Flight SQL JDBC driver.</description>
+  <description>FlightSQL query client for Query-on-Demand, in Java over the Arrow Flight SQL JDBC driver.</description>
 
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <arrow.version>17.0.0</arrow.version>
     <!-- The main class exec:java runs; override with -Dqod.mainClass=...Tpch -->
-    <qod.mainClass>ai.starlake.quack.example.Query</qod.mainClass>
+    <qod.mainClass>ai.starlake.query.example.Query</qod.mainClass>
   </properties>
 
   <dependencies>

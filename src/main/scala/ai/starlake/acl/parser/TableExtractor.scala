@@ -34,7 +34,7 @@ object TableExtractor:
 
   /** DuckDB's catalog-introspection table functions the edge metadata filter narrows to the session
     * catalog and the principal's grants (issue #114). The single list both the walk below and
-    * `ai.starlake.quack.edge.meta.MetadataFilterRewriter` key off, so the admit and the filter
+    * `ai.starlake.query.edge.meta.MetadataFilterRewriter` key off, so the admit and the filter
     * cannot drift apart. Each also has a same-named default view in `system.main`, so its bare
     * spelling falls under [[DuckDbDefaultViews]].
     */

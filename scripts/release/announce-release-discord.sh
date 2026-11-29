@@ -43,7 +43,7 @@ import json, os, re, sys, time, urllib.error, urllib.request
 version, changelog, post = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
 LIMIT = 1900        # Discord caps a message at 2000 characters
 MAX_MESSAGES = 3
-REPO = "https://github.com/starlake-ai/quack-on-demand"
+REPO = "https://github.com/starlake-ai/qod"
 
 # The section body between "## <version>" and the next "## " heading.
 section, found = [], False
@@ -77,7 +77,7 @@ if not titles:
 
 # GitHub's heading anchor: lowercase, punctuation dropped, spaces to hyphens.
 anchor = re.sub(r"[^a-z0-9 -]", "", version.lower()).replace(" ", "-")
-header = f"**quack-on-demand v{version} released**\n{REPO}"
+header = f"**query-on-demand v{version} released**\n{REPO}"
 footer = f"Full changelog: {REPO}/blob/v{version}/CHANGELOG.md#{anchor}"
 
 def pack(lines):

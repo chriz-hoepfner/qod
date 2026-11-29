@@ -13,7 +13,7 @@ import { Modal } from './Modal';
 import { poolPath, tenantHome } from '../nav/links';
 import { useAuth } from '../auth/AuthContext';
 
-// Mirrors the server-side EmailFormat detector (ai.starlake.quack state
+// Mirrors the server-side EmailFormat detector (ai.starlake.query state
 // package): a username that looks like an email address is treated as
 // the account's email too, so the Email field auto-fills from it and
 // locks to keep the two from drifting apart.

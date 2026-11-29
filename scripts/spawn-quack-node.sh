@@ -800,7 +800,7 @@ append_tenant_init_sql pool "${tenantPoolInitSqlTrusted:-}" trusted
 append_tenant_init_sql pool "${tenantPoolInitSql:-}" untrusted
 append_closed_sql "${extraSetupSql:-}"
 
-# quack-on-demand.nodeFiles.allowLocal, set by every launcher: only the exact string "false" turns
+# query-on-demand.nodeFiles.allowLocal, set by every launcher: only the exact string "false" turns
 # DuckDB's external access off. Then nothing on this node opens a local path outside DuckDB's own
 # temp directory (spills keep working), whatever a catalog lists, for anyone, and DuckDB refuses to
 # turn it back on while the node runs. Last in the stream, after every legitimate INSTALL, LOAD and
@@ -855,7 +855,7 @@ if [[ "${QOD_SECRETS_DIR_EPHEMERAL:-}" == "1" ]]; then
 fi
 # Decision 17: qod-node fixes allow_community_extensions, allow_unsigned_extensions and
 # autoinstall_known_extensions before its database opens, each off unless the manager's
-# quack-on-demand.nodeExtensions turns it on (every launcher sets all three variables). Only the exact
+# query-on-demand.nodeExtensions turns it on (every launcher sets all three variables). Only the exact
 # string "true" turns one on.
 if [[ "${QOD_NODE_ALLOW_COMMUNITY_EXTENSIONS:-}" == "true" ]]; then
   NODE_ARGS+=(--allow-community-extensions)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write release.json, the machine-readable manifest of one quack-on-demand release.
+"""Write release.json, the machine-readable manifest of one query-on-demand release.
 
 Run by .github/workflows/release.yml (job release-manifest) once the jar, the Windows qod-node and
 the qod wheel are published. It lists, in one file, what the release is made of and what each
@@ -329,7 +329,7 @@ def build_manifest(
     Raises:
         ManifestError: When the jar is not this release's.
     """
-    expected_jar = f"quack-on-demand-assembly-{version}.jar"
+    expected_jar = f"query-on-demand-assembly-{version}.jar"
     if jar.name != expected_jar:
         msg = f"the jar is {jar.name}, not {expected_jar}"
         raise ManifestError(msg)

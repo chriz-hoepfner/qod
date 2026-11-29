@@ -58,7 +58,7 @@ def test_newest_cached_jar_honors_jar_cache_dir(tmp_path, monkeypatch):
 
 def test_newest_cached_jar_ignores_partial_downloads(tmp_path):
     _seed(tmp_path, "0.6.1")
-    (tmp_path / "quack-on-demand-assembly-0.7.0.jar.partial").write_bytes(b"half")
+    (tmp_path / "query-on-demand-assembly-0.7.0.jar.partial").write_bytes(b"half")
     assert launcher.newest_cached_jar(cache_dir=tmp_path) == "0.6.1"
 
 

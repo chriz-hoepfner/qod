@@ -41,7 +41,7 @@ if (( VERIFY )); then verify_image "$QOD_IMAGE:$TARGET"; else say "WARN: --no-ve
 
 manifest() {
   docker run --rm --network none --entrypoint python3 "$QOD_IMAGE:$1" -c \
-    'import zipfile, sys; sys.stdout.write(zipfile.ZipFile("/app/quack-on-demand.jar").read("release/upgrades.json").decode())'
+    'import zipfile, sys; sys.stdout.write(zipfile.ZipFile("/app/query-on-demand.jar").read("release/upgrades.json").decode())'
 }
 plain() { echo "${1%%-*}"; }                   # 0.14.2-SNAPSHOT -> 0.14.2
 older() { [[ "$(printf '%s\n%s\n' "$(plain "$1")" "$(plain "$2")" | sort -V | head -1)" == "$(plain "$1")" && "$(plain "$1")" != "$(plain "$2")" ]]; }

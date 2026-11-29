@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Stop the quack-on-demand Docker container started by scripts/docker/run-docker.sh.
+# Stop the query-on-demand Docker container started by scripts/docker/run-docker.sh.
 #
 # Idempotent: exits 0 cleanly when the container is already stopped or
 # never started. Because run-docker.sh uses `docker run --rm`, the
@@ -8,7 +8,7 @@
 # send the stop signal.
 #
 # Env vars (with defaults):
-#   CONTAINER_NAME   docker --name (default quack-on-demand - match run-docker.sh)
+#   CONTAINER_NAME   docker --name (default query-on-demand - match run-docker.sh)
 #   STOP_TIMEOUT     SIGTERM grace period before SIGKILL (default 30s)
 #                    The JVM uses this to drain in-flight FlightSQL
 #                    sessions and terminate child Quack node processes,
@@ -20,7 +20,7 @@
 
 set -euo pipefail
 
-CONTAINER_NAME="${CONTAINER_NAME:-quack-on-demand}"
+CONTAINER_NAME="${CONTAINER_NAME:-query-on-demand}"
 STOP_TIMEOUT="${STOP_TIMEOUT:-30}"
 
 # Probe container state in a single inspect call. `-f` returns empty when

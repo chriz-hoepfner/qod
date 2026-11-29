@@ -29,7 +29,7 @@ source "$REPO_DIR/scripts/release/qod-node-build-info.sh"
 # shellcheck source=SCRIPTDIR/glibc-floor.sh
 source "$REPO_DIR/scripts/release/glibc-floor.sh"
 
-REGISTRY_IMAGE="${REGISTRY_IMAGE:-starlakeai/quack-on-demand}"
+REGISTRY_IMAGE="${REGISTRY_IMAGE:-starlakeai/query-on-demand}"
 # Larger heap/stack for the signed publish + scaladoc steps.
 SBT_OPTS="${SBT_OPTS:--Xss8M -Xmx5g -XX:+UseG1GC}"
 export SBT_OPTS

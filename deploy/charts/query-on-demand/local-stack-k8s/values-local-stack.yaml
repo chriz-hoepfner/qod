@@ -1,0 +1,76 @@
+# Helm values for the kind-based local stack rig.
+# Used by `run-local-stack-k8s.sh`; not intended for production deploys.
+
+image:
+  repository: query-on-demand
+  tag:        local
+  pullPolicy: Never
+
+postgres:
+  host:              postgres
+  # The in-cluster rig's superuser. Fine for a throwaway kind cluster, never
+  # for a real deploy (see postgres.user in ../values.yaml).
+  user:              postgres
+  existingSecret:    postgres
+  existingSecretKey: POSTGRES_PASSWORD
+
+admin:
+  # run-local-stack-k8s.sh passes ADMIN_PASSWORD (default admin) over this and
+  # logs in with it; the chart requires an admin password.
+  password: admin
+
+flightsql:
+  tls:
+    enabled: true
+
+# Expose the gRPC+TLS FlightSQL edge on a fixed NodePort so kind's
+# host :31338 -> node :31338 extraPortMapping (kind-config.yaml) reaches it.
+# Makes 31338 host-reachable (and remote-reachable at <host>:31338) without a
+# manual `kubectl port-forward`.
+service:
+  flightsql:
+    type: NodePort
+    nodePort: 31338
+
+quackNode:
+  image: starlakeai/query-on-demand-node:local
+
+storage:
+  dataPath: s3://qod-ducklake/qod-test
+
+s3:
+  endpoint:  http://seaweedfs:8333
+  region:    us-east-1
+  urlStyle:  path
+  useSsl:    false
+  accessKey: quack
+  secretKey: quackquack
+
+# Layer Keycloak (the kind-internal one provisioned by keycloak.yaml) into
+# the AuthenticationService chain. Basic admin/admin still works -- this
+# just adds the ROPC path so bearer-token clients can authenticate too.
+auth:
+  keycloak:
+    enabled:      true
+    # KC_HTTP_RELATIVE_PATH=/auth in keycloak.yaml means every URL the
+    # manager composes (`${baseUrl}/realms/${realm}/...`) needs the
+    # /auth path baked into the base.
+    baseUrl:      http://keycloak:8080/auth
+    realm:        qod
+    clientId:     qod-flightsql
+    clientSecret: qod-flightsql-secret
+
+  # Admin-UI OIDC SSO (management plane). /ui/ becomes a pure SSO client.
+  # The manager runs OIDC Discovery against the IN-CLUSTER Keycloak
+  # (keycloak:8080); Keycloak is configured (keycloak.yaml: KC_HOSTNAME_URL +
+  # backchannel-dynamic) so the discovery doc hands the browser the ingress
+  # URL (localhost:20900/auth) for the authorize redirect while token/jwks
+  # stay on keycloak:8080 for the manager.
+  management:
+    identitySource: oidc
+    publicBaseUrl:  http://localhost:20900
+    oidc:
+      issuerUrl:    http://keycloak:8080/auth/realms/qod
+      clientId:     qod-admin
+      clientSecret: qod-admin-secret
+      scopes:       "openid email profile"

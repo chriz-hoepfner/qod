@@ -1,8 +1,8 @@
 [package]
-name = "quack-on-demand-rust-example"
+name = "query-on-demand-rust-example"
 version = "1.0.0"
 edition = "2021"
-description = "FlightSQL query client for Quack-on-Demand, in Rust over arrow-flight + tonic."
+description = "FlightSQL query client for Query-on-Demand, in Rust over arrow-flight + tonic."
 publish = false
 
 [lib]

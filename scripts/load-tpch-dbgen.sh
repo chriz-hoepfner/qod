@@ -11,7 +11,7 @@
 # the loader and the manager MUST see the same path:
 #
 #   - Native loader  + native manager  -> default works
-#     (both see e.g. /Users/you/quack-on-demand/ducklake/tpch)
+#     (both see e.g. /Users/you/query-on-demand/ducklake/tpch)
 #
 #   - Docker manager + native loader   -> BROKEN
 #     The manager mounts the host dir at /app/ducklake; the catalog was

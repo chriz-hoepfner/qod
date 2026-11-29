@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-  Run the quack-on-demand manager from the assembly uber-jar on Windows.
+  Run the query-on-demand manager from the assembly uber-jar on Windows.
   PowerShell twin of scripts/run-jar.sh, at feature parity.
 
 .DESCRIPTION
   One knob, $env:QOD_VERSION, picks where the jar comes from:
     unset / latest    - resolve the latest GitHub release
-                        (github.com/starlake-ai/quack-on-demand/releases),
+                        (github.com/starlake-ai/qod/releases),
                         cache it under $JAR_CACHE_DIR (sha256-checked), run
                         `java -jar`. Falls back to a local distrib\ jar /
                         `sbt assembly` when the artifact isn't published yet.
@@ -35,7 +35,7 @@
 
   On Windows the dynamic loader resolves dependent DLLs (quackwire.dll ->
   duckdb.dll) via PATH, so prepending the duckdb cache bin\+lib\ replaces
-  LD_LIBRARY_PATH / DYLD_LIBRARY_PATH. All quack-on-demand settings come from
+  LD_LIBRARY_PATH / DYLD_LIBRARY_PATH. All query-on-demand settings come from
   QOD_* / PROXY_* env vars; the Add-Opens JVM flags ship in the jar manifest.
 
   Env knobs (superset shared with run-jar.sh):
@@ -45,7 +45,7 @@
                            auto-bootstrapped if missing), or `LOCAL` (newest
                            distrib\ jar, no rebuild, no GitHub releases
                            lookup)
-    JAR_CACHE_DIR          download cache (default $HOME\.cache\quack-on-demand)
+    JAR_CACHE_DIR          download cache (default $HOME\.cache\query-on-demand)
     NUKE=1                 wipe local state (control-plane DB, demo tenant-dbs,
                            ducklake\, state\, certs\) before booting. Irreversible.
     LOAD_TPCH=N            seed TPC-H SF=N into acme/acme_tpch (schema tpch1)
@@ -85,9 +85,9 @@ $RepoDir    = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $DistribDir = Join-Path $RepoDir 'distrib'
 Set-Location $RepoDir
 
-$GhRepo      = 'starlake-ai/quack-on-demand'
-$Assembly    = 'quack-on-demand-assembly'
-$JarCacheDir = if ($env:JAR_CACHE_DIR) { $env:JAR_CACHE_DIR } else { Join-Path $HOME '.cache\quack-on-demand' }
+$GhRepo      = 'starlake-ai/qod'
+$Assembly    = 'query-on-demand-assembly'
+$JarCacheDir = if ($env:JAR_CACHE_DIR) { $env:JAR_CACHE_DIR } else { Join-Path $HOME '.cache\query-on-demand' }
 
 # Anchor the DuckLake data path to the repo unless the caller set it. The LOAD_*
 # blocks below derive per-tenant-db paths as <dir-of-this>\<tenant-db>.
@@ -236,7 +236,7 @@ function Resolve-Sbt {
 # ---- Resolve jar ----
 function Get-LocalJar {
   if (-not (Test-Path $DistribDir)) { return $null }
-  Get-ChildItem $DistribDir -Filter 'quack-on-demand-assembly-*.jar' -ErrorAction SilentlyContinue |
+  Get-ChildItem $DistribDir -Filter 'query-on-demand-assembly-*.jar' -ErrorAction SilentlyContinue |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
 }
 
@@ -347,8 +347,14 @@ if ($QodVersion -ceq 'BUILD') {
     }
   } else {
     $baseUrl = "https://github.com/$GhRepo/releases/download/v$version"
-    $Jar     = Join-Path $JarCacheDir "$Assembly-$version.jar"
-    $jarUrl  = "$baseUrl/$Assembly-$version.jar"
+    # Releases before 0.15.3 ship the jar under the product's former name, quack-on-demand.
+    $releaseAssembly = $Assembly
+    $parsedVersion = $null
+    if ([version]::TryParse($version, [ref]$parsedVersion) -and $parsedVersion -lt [version]'0.15.3') {
+      $releaseAssembly = 'quack-on-demand-assembly'
+    }
+    $Jar     = Join-Path $JarCacheDir "$releaseAssembly-$version.jar"
+    $jarUrl  = "$baseUrl/$releaseAssembly-$version.jar"
     $NodeRelease = "v$version"
     if (Test-AssetCurrent $Jar "$jarUrl.sha256") {
       Write-Host "release $version cached (sha256 matches GitHub); skipping download."

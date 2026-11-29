@@ -123,7 +123,7 @@ src/main/resources/native/
 # generator scratch now (sbt genConfigDocs writes its legacy output path here);
 # the canonical configuration.md lives in starlake-docs. Never track it again.
 /website/
-src/main/scala/ai/starlake/quack/edge/.metals-scala-cli
+src/main/scala/ai/starlake/query/edge/.metals-scala-cli
 screens
 .venv-release/
 cli/dist

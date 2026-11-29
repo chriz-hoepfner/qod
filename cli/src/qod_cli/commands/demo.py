@@ -22,7 +22,7 @@ def run_demo(
     ready_timeout: float = 180.0,
 ) -> None:
     """The `qod serve --demo` path (deprecated alias: `qod start --demo`): the
-    self-contained quack-on-demand demo (embedded ephemeral Postgres, seeded
+    self-contained query-on-demand demo (embedded ephemeral Postgres, seeded
     data). Kept in its own module so the demo provisioning stays independent
     of the real-manager start path.
 

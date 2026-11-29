@@ -212,7 +212,7 @@ def sweep_orphaned_embedded_postgres(
 
 
 def stop():
-    """Stop a running quack-on-demand manager and its quack nodes."""
+    """Stop a running query-on-demand manager and its quack nodes."""
     if sys.platform == "win32":
         typer.echo(
             "qod stop is not supported on Windows yet; use scripts/stop-jar.ps1 "

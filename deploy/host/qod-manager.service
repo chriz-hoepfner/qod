@@ -1,4 +1,4 @@
-# quack-on-demand manager, the release /etc/qod/version.env pins (see deploy/host/README.md).
+# query-on-demand manager, the release /etc/qod/version.env pins (see deploy/host/README.md).
 # Install once: install -m 0644 qod-manager.service /etc/systemd/system/
 #               systemctl daemon-reload && systemctl enable qod-manager
 # Switching versions never edits this file: switch.sh VERSION writes the pin and restarts.

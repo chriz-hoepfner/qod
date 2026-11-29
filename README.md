@@ -1,18 +1,18 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/public/svg/lockupA-dark.svg">
-    <img src="assets/public/svg/lockupA-light.svg" alt="Quack on Demand" width="320" />
+    <img src="assets/public/svg/lockupA-light.svg" alt="Query on Demand" width="320" />
   </picture>
 </p>
 
-# Quack on Demand
+# Query on Demand
 
 **The open-source, agent-safe data plane for DuckDB and DuckLake.** One governed endpoint for people, BI tools and AI agents: table, row and column level security decided inside the engine, branch-based writes a human merges, and Arrow Flight SQL, ADBC, MCP and native DuckDB on the wire, on any cloud or on-prem.
 
-[![Build](https://github.com/starlake-ai/quack-on-demand/actions/workflows/snapshot.yml/badge.svg)](https://github.com/starlake-ai/quack-on-demand/actions/workflows/snapshot.yml)
-[![GitHub Release](https://img.shields.io/github/v/release/starlake-ai/quack-on-demand?label=release)](https://github.com/starlake-ai/quack-on-demand/releases/latest)
+[![Build](https://github.com/starlake-ai/qod/actions/workflows/snapshot.yml/badge.svg)](https://github.com/starlake-ai/qod/actions/workflows/snapshot.yml)
+[![GitHub Release](https://img.shields.io/github/v/release/starlake-ai/qod?label=release)](https://github.com/starlake-ai/qod/releases/latest)
 [![PyPI Downloads](https://static.pepy.tech/badge/YOUR_PACKAGE)](https://pepy.tech/projects/qod)
-[![Docker Pulls](https://img.shields.io/docker/pulls/starlakeai/quack-on-demand.svg)](https://hub.docker.com/r/starlakeai/quack-on-demand)
+[![Docker Pulls](https://img.shields.io/docker/pulls/starlakeai/query-on-demand.svg)](https://hub.docker.com/r/starlakeai/query-on-demand)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/xHj9D6Rebp)
 
@@ -138,11 +138,11 @@ Managed load balancers do not refuse dot segments and encoded slashes the way th
 
 DuckLake gives you a Postgres-backed lakehouse catalog. DuckDB gives you the engine. Between them and a room full of analysts sits the part DuckLake [explicitly leaves out](https://ducklake.select/faq) by design: concurrent users, authentication, authorization, and connection routing.
 
-Quack on Demand is that part. It turns a DuckLake lakehouse into a multi-tenant SQL warehouse your whole org can query: on-demand DuckDB nodes, least-loaded routing, table-level RBAC with column-level security and dynamic data masking, and Arrow Flight SQL on the wire so Power BI, Tableau, DBeaver, and any JDBC / ODBC / ADBC client just connect. AI agents get the same identity and grants over MCP, and write on branches that a human merges. It runs on your own infrastructure, on any cloud or on-prem, and your bucket stays yours. Single binary.
+Query on Demand is that part. It turns a DuckLake lakehouse into a multi-tenant SQL warehouse your whole org can query: on-demand DuckDB nodes, least-loaded routing, table-level RBAC with column-level security and dynamic data masking, and Arrow Flight SQL on the wire so Power BI, Tableau, DBeaver, and any JDBC / ODBC / ADBC client just connect. AI agents get the same identity and grants over MCP, and write on branches that a human merges. It runs on your own infrastructure, on any cloud or on-prem, and your bucket stays yours. Single binary.
 
 ## Who is this for?
 
-**Use Quack on Demand if you want to:**
+**Use Query on Demand if you want to:**
 
 - Expose a DuckLake / DuckDB warehouse to multiple teams or apps over a standard wire protocol (Arrow Flight SQL: works with JDBC, ODBC, ADBC, PyArrow, DBeaver, Spark, and other Flight-aware clients)
 - Authenticate users against your existing identity provider (Keycloak / Azure AD / Google / Cognito / JWT / database) and enforce table-level RBAC at query time
@@ -151,7 +151,7 @@ Quack on Demand is that part. It turns a DuckLake lakehouse into a multi-tenant 
 **Look elsewhere if you:**
 
 - Just need a single embedded DuckDB inside one application: use DuckDB directly
-- Need a distributed query engine with cross-node shuffles and joins on TB-scale tables: look at Trino / Dremio / StarRocks. Quack on Demand routes each statement to a single node; it doesn't fan out across them
+- Need a distributed query engine with cross-node shuffles and joins on TB-scale tables: look at Trino / Dremio / StarRocks. Query on Demand routes each statement to a single node; it doesn't fan out across them
 
 ---
 
@@ -181,7 +181,7 @@ uvx qod@latest serve --demo --s3-path s3://my-bucket/qod  # your own bucket
 ```bash
 # trivial on Linux; on Mac/Windows requires Docker Desktop or a
 # drop-in like Podman/Colima/OrbStack
-docker run --rm -p 20900:20900 -p 31338:31338 starlakeai/quack-on-demand demo
+docker run --rm -p 20900:20900 -p 31338:31338 starlakeai/query-on-demand demo
 ```
 
 It starts an embedded ephemeral Postgres, seeds tenant `acme` (`acme_tpch.tpch1`) with a small TPC-H dataset, boots the manager REST API on `:20900` and the FlightSQL edge on `:31338` (TLS on with an auto-generated self-signed cert; clients skip verification), and prints a connect snippet. All state lives under `/tmp/qod-demo` and is deleted when you stop it with Ctrl-C.
@@ -234,13 +234,13 @@ Zero to first query in under 5 minutes. Clone this repo, then:
 
 ```bash
 cp .env.example .env                            # tweak ports / auth / admin password (before the first run)
-LOAD_TPCH=1 ./scripts/docker/run-docker-compose.sh     # pulls starlakeai/quack-on-demand:latest + seeds TPC-H SF=1
+LOAD_TPCH=1 ./scripts/docker/run-docker-compose.sh     # pulls starlakeai/query-on-demand:latest + seeds TPC-H SF=1
 ```
 > **Windows: run inside WSL2** with `LOAD_TPCH=1 ./scripts/docker/run-docker-compose.sh`
 
 That brings up Postgres + the manager, bootstraps the demo tenants `acme` (tenant-db `acme_tpch` with pools `bi` and `etl`) and `globex` (pool `bi`), and seeds the DuckLake catalog with TPC-H at scale factor 1 (~6M lineitem rows) into `acme_tpch.tpch1`. The admin UI is on `http://localhost:20900/ui/`: log in as `admin` with the `ADMIN_PASSWORD` from `.env` (default `admin`; `QOD_ADMIN_PASSWORD` also works and wins). It applies on the first boot only, so set it before the first run, or rotate it later with `qod auth change-password`; never expose the default beyond `localhost`. The FlightSQL edge is on `localhost:31338`; every client scopes its session with `tenant=acme` + `pool=bi`.
 
-Connect a BI tool or client with the [connection strings at the top](#quack-on-demand) - for this stack use `tenant=acme`, `pool=bi`, user `admin`.
+Connect a BI tool or client with the [connection strings at the top](#query-on-demand) - for this stack use `tenant=acme`, `pool=bi`, user `admin`.
 
 The Power BI walkthrough, full ADBC `db_kwargs` examples, and the Python load tester are in **[Quickstart](https://docs.starlake.ai/qod/getting-started/quickstart)** and **[Connecting clients](https://docs.starlake.ai/qod/connecting/clients)**.
 
@@ -255,7 +255,7 @@ Pick the deployment shape in the docs:
 - **[Laptop deployment](https://docs.starlake.ai/qod/operating/deploy-local)** - nodes as child processes of the manager, against an external Postgres or the zero-prerequisite embedded control plane (`qod serve`, `QOD_PG_EMBEDDED=true`)
 - **[Single-server production deployment](https://docs.starlake.ai/qod/operating/deploy-single-server)** - end-to-end walkthrough on one large server: sizing, existing Postgres + S3-compatible store, pool provisioning, RBAC, monitoring, with runnable scripts
 - **[Docker Compose](https://docs.starlake.ai/qod/operating/deploy-docker)** - manager + Postgres as containers on a single host, persistent state bind-mounted
-- **[Kubernetes](https://docs.starlake.ai/qod/operating/deploy-kubernetes)** - manager pod spawning node pods on demand; the Helm chart and a kind smoke-test rig live under [`deploy/charts/quack-on-demand/`](deploy/charts/quack-on-demand/)
+- **[Kubernetes](https://docs.starlake.ai/qod/operating/deploy-kubernetes)** - manager pod spawning node pods on demand; the Helm chart and a kind smoke-test rig live under [`deploy/charts/query-on-demand/`](deploy/charts/query-on-demand/)
 - **Fleet of servers, no Kubernetes** - run the manager with `QOD_RUNTIME_TYPE=fleet`, a join token and `QOD_INTERNAL_URL=http://<its address on the servers' network>:20901` (open that port to the servers only), then start `qod fleet join` (for example `uvx qod fleet join --manager https://mgr --advertise-host <data-ip>`, where `https://mgr` is a TLS-terminating proxy in front of the REST port) under systemd or launchd on each Linux or macOS server; every joined server runs one node, and pools are scheduled onto free servers as they join
 
 Then harden it: **[Production hardening](https://docs.starlake.ai/qod/operating/hardening)**, **[TLS](https://docs.starlake.ai/qod/operating/tls)**, and the **[configuration reference](https://docs.starlake.ai/qod/reference/configuration)** (every `QOD_*` / `PROXY_*` env var).
@@ -264,7 +264,7 @@ Then harden it: **[Production hardening](https://docs.starlake.ai/qod/operating/
 
 ## Features
 
-Each table lists what Quack on Demand adds on top of a bare DuckDB process plus a DuckLake catalog.
+Each table lists what Query on Demand adds on top of a bare DuckDB process plus a DuckLake catalog.
 
 ### Connectivity
 
@@ -380,7 +380,7 @@ answered.
 | Python CLI `qod` | Full REST parity with a pytest gate, profiles, install via `uvx` and PyPI | Scriptable operations, same contract as the API |
 | Admin REST API | Every operation guarded by a session from `/api/auth/login` (`qod login`) or a personal access token, sent as `X-API-Key` (the browser rides an HttpOnly cookie), tenant scope checked on every RBAC endpoint | Automation hook for IaC and portals |
 | SQL admin dialect | Administer users, grants and pools over FlightSQL itself | DBA tools become admin tools |
-| MCP server for AI agents | `POST /mcp`: agents authenticate with a personal access token (self-scoped, tenant-inferred), and reach the full admin control plane (identity, access, pools and nodes, databases, maintenance and tags, time travel, federation, manifest, PATs, telemetry) gated by the same server-side guards as REST. See `skills/quack-on-demand/SKILL.md` ("Administering over MCP") | Agent-native administration and querying |
+| MCP server for AI agents | `POST /mcp`: agents authenticate with a personal access token (self-scoped, tenant-inferred), and reach the full admin control plane (identity, access, pools and nodes, databases, maintenance and tags, time travel, federation, manifest, PATs, telemetry) gated by the same server-side guards as REST. See `skills/query-on-demand/SKILL.md` ("Administering over MCP") | Agent-native administration and querying |
 | Manifest YAML export / import | Whole-perimeter config as YAML with round-trip and fragments | GitOps for tenants, pools, grants and federation |
 | Observability | Prometheus `/metrics`, or push to CloudWatch / Azure Monitor / GCP. Ships two Grafana dashboards: [single-node](deploy/observability/grafana-dashboard-single.json) and [Kubernetes](deploy/observability/grafana-dashboard-k8s.json). Statement history and trends in the console | Per-node latency, in-flight and served counters that an embedded engine does not expose |
 | Usage accounting and metering | Per-tenant and per-user usage, statement history | Chargeback and hosted billing inputs |
@@ -405,7 +405,7 @@ flowchart LR
         bi["user / password<br/>or OAuth (OIDC / JWT)"]
     end
 
-    subgraph server["Quack on Demand · your infrastructure"]
+    subgraph server["Query on Demand · your infrastructure"]
         edge["FlightSQL edge :31338<br/>Quack front door :9494<br/>REST data edge /data/v1 :20900<br/>authn + policies"]
         node["Quack nodes (qod-node)<br/>DuckDB + DuckLake<br/>per-statement authorization"]
         store[("Postgres catalog +<br/>object storage<br/>S3 · GCS · FS")]
@@ -443,14 +443,14 @@ Hosted / self-serve deployments should also harden the data plane:
 - **Network policy**: enable `networkPolicy.enabled=true` in the Helm chart to restrict node-pod ingress/egress. Without a policy any pod can reach the node verdict listener (`:20901`) and hold its connection slots, which stops authorization for every tenant: in a policy of your own, open that port to node pods alone
 - **Catalog-reader eviction**: tune `QOD_CATALOG_READER_SWEEP_MIN` / `QOD_CATALOG_READER_IDLE_EVICT_MIN` if the default 10/30-minute cadence for evicting idle per-tenant-db catalog readers needs adjusting
 
-The full hardening runbook is in `plugins/qod/skills/quack-on-demand/SKILL.md`.
+The full hardening runbook is in `plugins/qod/skills/query-on-demand/SKILL.md`.
 
 ## Claude Code skill
 
 The operator runbook also ships as a Claude Code skill, so Claude can drive a live manager through the `qod` CLI. Install it one of two ways:
 
 - With the CLI: `qod skill install` (after `uv tool install qod` or `pip install qod`) asks which LLM to install for (Claude Code, GitHub Copilot, Gemini CLI) and copies it into the matching skills directory (`~/.claude/skills` etc.; `--platform claude|copilot|gemini|all` skips the prompt); re-run after a CLI upgrade to refresh it
-- As a plugin: `/plugin marketplace add starlake-ai/quack-on-demand`, then `/plugin install quack-on-demand@quack-on-demand`
+- As a plugin: `/plugin marketplace add starlake-ai/qod`, then `/plugin install query-on-demand@query-on-demand`
 
 ## Documentation
 

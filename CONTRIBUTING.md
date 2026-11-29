@@ -1,4 +1,4 @@
-# Contributing to quack-on-demand
+# Contributing to query-on-demand
 
 Thanks for thinking about contributing! This document is the short version
 of how we work. Most things are picked to keep the project low-friction
@@ -6,7 +6,7 @@ for new contributors and operational for adopters.
 
 ## Project status
 
-`quack-on-demand` is a multi-tenant FlightSQL gateway in front of DuckDB
+`query-on-demand` is a multi-tenant FlightSQL gateway in front of DuckDB
 Quack + DuckLake. The [README](README.md) is the elevator pitch;
 .[RUNNING.md](guides/RUNNING.md) is the deployment guide. Issues labelled
 `roadmap` are tracked work; `good first issue` is what to start with if
@@ -36,7 +36,7 @@ Quick loop:
 
 ```bash
 sbt test                      # unit + integration tests (~714 of them)
-sbt assembly                  # build distrib/quack-on-demand-assembly-*.jar
+sbt assembly                  # build distrib/query-on-demand-assembly-*.jar
 sbt scalafmtAll               # format (scalafmt 3.10, scala3 dialect, max 100 cols)
 BUILD=1 ./scripts/run-jar.sh  # boot the manager from your local build
 cd ui && npm run dev          # React dev server, proxies /api/* to :20900
@@ -102,7 +102,7 @@ of publishing `:latest-snapshot` and the matching Maven snapshot.
   the failing command + the manager logs.
 - **Feature idea** -> open an issue using the *Feature request*
   template, describe the use case before the design.
-- **Question** -> use [GitHub Discussions](https://github.com/starlake-ai/quack-on-demand/discussions)
+- **Question** -> use [GitHub Discussions](https://github.com/starlake-ai/qod/discussions)
   (linked from the README). Not an issue; we don't want the tracker to
   fill up with how-to threads.
 

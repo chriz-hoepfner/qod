@@ -24,7 +24,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 source "$HERE/lib.sh"
 
 VERSION="" SETTINGS="" WORKERS="" WORKER_SIZE="" POSTGRES=external DATA_DIR="" SPILL_ROOT=/fastdisk/qod-spill
-QOD_IMAGE=starlakeai/quack-on-demand HOST_NAME="$(hostname -s)" PULL=1 SMOKE=1 VERIFY=1
+QOD_IMAGE=starlakeai/query-on-demand HOST_NAME="$(hostname -s)" PULL=1 SMOKE=1 VERIFY=1
 while (( $# )); do
   case "$1" in
     --version) VERSION="$2"; shift 2 ;;

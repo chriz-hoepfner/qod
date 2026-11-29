@@ -1,12 +1,12 @@
 """qod skill: install the bundled agent skill.
 
 The wheel ships a copy of the operator skill (the canonical file lives at
-plugins/qod/skills/quack-on-demand/SKILL.md in the repo; a freshness test
+plugins/qod/skills/query-on-demand/SKILL.md in the repo; a freshness test
 pins the two together). `qod skill install` copies it where the user's LLM
 tooling discovers skills - Claude Code, GitHub Copilot, and Gemini CLI all
 read `~/.<platform>/skills/<name>/` (same convention as the starlake-skills
 installer) - so a pip/uv user gets the skill without cloning the repo. The
-Claude Code plugin (/plugin marketplace add starlake-ai/quack-on-demand) is
+Claude Code plugin (/plugin marketplace add starlake-ai/qod) is
 the other distribution channel and manages its own updates.
 """
 
@@ -19,7 +19,9 @@ import typer
 
 app = typer.Typer(help="Agent skill bundled with this CLI (Claude Code, Copilot, Gemini).")
 
-SKILL_NAME = "quack-on-demand"
+SKILL_NAME = "query-on-demand"
+# The name this skill was installed under before the product became Query on Demand.
+LEGACY_SKILL_NAME = "quack-on-demand"
 PLATFORMS = ("claude", "copilot", "gemini")
 
 
@@ -71,6 +73,24 @@ def _install_into(src: Path, target: Path) -> None:
         src, target, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc")
     )
     typer.echo(f"installed skill '{SKILL_NAME}' -> {target}")
+    _remove_legacy_copy(target.parent / LEGACY_SKILL_NAME)
+
+
+def _remove_legacy_copy(legacy: Path) -> None:
+    """Remove the copy an earlier CLI installed under the product's former name, beside the new
+    one: both would load, and the old one describes an older release. Only a plain directory
+    whose SKILL.md names that skill is removed; anything else there is left alone."""
+    skill_md = legacy / "SKILL.md"
+    if legacy.is_symlink() or not legacy.is_dir() or not skill_md.is_file():
+        return
+    try:
+        head = skill_md.read_text(encoding="utf-8", errors="replace")[:512]
+    except OSError:
+        return
+    if f"name: {LEGACY_SKILL_NAME}" not in head:
+        return
+    shutil.rmtree(legacy, ignore_errors=True)
+    typer.echo(f"removed the skill's former copy '{LEGACY_SKILL_NAME}' -> {legacy}")
 
 
 @app.command()
@@ -90,7 +110,7 @@ def install(
         None, "--dir", help="Install into this skills directory instead of a platform default."
     ),
 ):
-    """Copy the bundled quack-on-demand skill where the chosen LLM discovers it.
+    """Copy the bundled query-on-demand skill where the chosen LLM discovers it.
 
     The default target is the per-user skills directory of the chosen platform
     (~/.claude/skills, ~/.copilot/skills, ~/.gemini/skills), so the skill is

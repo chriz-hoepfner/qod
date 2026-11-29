@@ -75,13 +75,13 @@ export default function SidebarLayout({ items, switcher, children }: {
       <header className="mobile-bar">
         <button type="button" aria-label="Open navigation" onClick={() => setDrawerOpen(true)}>☰</button>
         <img src="/ui/mark-dark.svg" alt="" className="brand-mark" />
-        <span className="brand-name">Quack on Demand</span>
+        <span className="brand-name">Query on Demand</span>
       </header>
       {drawerOpen && <div className="drawer-scrim" onClick={() => setDrawerOpen(false)} />}
       <aside className="sidebar" aria-label="Main navigation">
         <div className="sidebar-brand">
           <img src="/ui/mark-dark.svg" alt="" className="brand-mark" />
-          <span className="nav-label brand-name">Quack on Demand</span>
+          <span className="nav-label brand-name">Query on Demand</span>
         </div>
         {switcher(collapsed, () => setCollapsedPersist(false))}
         <nav className="sidebar-nav">
