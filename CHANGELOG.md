@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+### Upgrading
+
+- **Restart every node after upgrading.** The node-side fixes below apply only to a node started
+  by this release: a node started before it still runs a mask while the session has changed a
+  setting, filters nothing for a row policy scoped to a table macro, and allows a rename, drop or
+  retype of a table or column a policy names.
+
+### Added
+
+- **`QOD_AUDIT_SINK=file` hands audit and statement events to a log shipper** (#263). The manager
+  appends each event, as the redacted JSON line `stdout` writes, to `QOD_AUDIT_FILE_PATH`, rotates
+  it by size and by rename (`QOD_AUDIT_FILE_MAX_BYTES`, `QOD_AUDIT_FILE_MAX_FILES`) and forces it
+  to disk every `QOD_AUDIT_FILE_FSYNC_INTERVAL_SEC`, so Vector, Fluent Bit or the OpenTelemetry
+  Collector can tail it with checkpoints. The file is `0600` (`0640` with
+  `QOD_AUDIT_FILE_GROUP_READABLE`) and holds no credential. Writes never run on a statement's
+  thread: lines a slow, full or read-only disk cannot take are dropped and counted in
+  `qod_journal_dropped_total{table="file"}`, and a rotated file deleted at the cap is logged at
+  ERROR and counted in `qod_audit_file_deleted_total`. `examples/audit-shipper/` holds a reference
+  Vector setup for Amazon S3 and S3-compatible stores, Google Cloud Storage and Azure Blob Storage.
+
+- **Module source providers can depend on the tenant, and modules can load state before the first
+  render.** `FederatedSourceProvider` gains `errors(source, tenant, reserved)` and
+  `renderTemplate(source, tenant, reserved)`, `tenant` being the source's tenant id; each defaults
+  to the existing method, and core now always calls these. `ManagerModule.prepare(controlPlane,
+  config)`, a no-op by default, runs for every module after the module changelogs and before the
+  pools are restored (which renders federated sources), so a provider can read stored state, such
+  as per-tenant settings, before its first render. A failing `prepare` stops the boot, naming the
+  module. A module source on a tenant-db with no tenant now fails its render.
+
 ### Changed
 
 - **A module-provided source's form ends with its editor's Cancel and Save.** The federation form
@@ -256,19 +285,6 @@
   type`). At each boot the manager now prints one `WARN:` line on stderr per such mask and DuckLake
   database, naming the tenant, the role, the policy id, the column, the mask's type and the
   column's, never the mask. Rewrite each with the `TRY_CAST` form below, or use `NULL` or a deny.
-
-### Added
-
-- **`QOD_AUDIT_SINK=file` hands audit and statement events to a log shipper** (#196). The manager
-  appends each event, as the redacted JSON line `stdout` writes, to `QOD_AUDIT_FILE_PATH`, rotates
-  it by size and by rename (`QOD_AUDIT_FILE_MAX_BYTES`, `QOD_AUDIT_FILE_MAX_FILES`) and forces it
-  to disk every `QOD_AUDIT_FILE_FSYNC_INTERVAL_SEC`, so Vector, Fluent Bit or the OpenTelemetry
-  Collector can tail it with checkpoints. The file is `0600` (`0640` with
-  `QOD_AUDIT_FILE_GROUP_READABLE`) and holds no credential. Writes never run on a statement's
-  thread: lines a slow, full or read-only disk cannot take are dropped and counted in
-  `qod_journal_dropped_total{table="file"}`, and a rotated file deleted at the cap is logged at
-  ERROR and counted in `qod_audit_file_deleted_total`. `examples/audit-shipper/` holds a reference
-  Vector setup for Amazon S3 and S3-compatible stores, Google Cloud Storage and Azure Blob Storage.
 
 ### Fixed
 
