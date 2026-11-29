@@ -13,7 +13,8 @@ import java.nio.charset.StandardCharsets
   * column read, by a name it had at that snapshot and has no longer. `dropped`: a table dropped
   * since, described under its last live name; `replaced`: a table replaced since (CREATE OR
   * REPLACE), described under the name of the table that replaced it. Each on the wire only when
-  * true.
+  * true. `rename`: on an `alter` that renames the object or one of its columns, what it renames (on
+  * the wire only then).
   */
 final case class DescribedObject(
     kind: String,
@@ -26,10 +27,17 @@ final case class DescribedObject(
     via: Option[String],
     renamed: Boolean = false,
     dropped: Boolean = false,
-    replaced: Boolean = false
+    replaced: Boolean = false,
+    rename: Option[DescribedRename] = None
 ):
   def qualified: String =
     if kind == "schema" then s"$catalog.$schema" else s"$catalog.$schema.$name"
+
+/** What an `alter` renames (its object's `rename` member): the table or view itself, to `to`, when
+  * `column` is None; else its column `column` or, with `field` non-empty, the nested field at that
+  * path below `column`.
+  */
+final case class DescribedRename(to: String, column: Option[String], field: List[String])
 
 /** One function a bound plan calls (`functions[]`). `args`: for a file reader (a `File` function,
   * the names of native/qod-node/file-functions.txt) its resolved locations, None for a NULL; empty
@@ -71,6 +79,14 @@ final case class ScreenDescription(locations: List[DescribedLocation])
 
 object Description:
 
+  given Decoder[DescribedRename] = Decoder.instance { c =>
+    for
+      to     <- c.get[String]("to")
+      column <- c.get[Option[String]]("column")
+      field  <- c.getOrElse[List[String]]("field")(Nil)
+    yield DescribedRename(to, column, field)
+  }
+
   given Decoder[DescribedObject] = Decoder.instance { c =>
     for
       kind        <- c.get[String]("kind")
@@ -84,6 +100,7 @@ object Description:
       renamed     <- c.getOrElse[Boolean]("renamed")(false)
       dropped     <- c.getOrElse[Boolean]("dropped")(false)
       replaced    <- c.getOrElse[Boolean]("replaced")(false)
+      rename      <- c.get[Option[DescribedRename]]("rename")
     yield DescribedObject(
       kind,
       access,
@@ -95,7 +112,8 @@ object Description:
       via,
       renamed,
       dropped,
-      replaced
+      replaced,
+      rename
     )
   }
 

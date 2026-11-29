@@ -10,7 +10,8 @@ import ai.starlake.quack.edge.authz.{
   NodeKeys,
   NodePrincipal,
   PolicyRoute,
-  ReadOnlyCatalogs
+  ReadOnlyCatalogs,
+  TenantPolicies
 }
 import ai.starlake.quack.edge.authz.location.{LocationRules, LocationRulesSource}
 import ai.starlake.quack.edge.config.OpaConfig
@@ -101,6 +102,7 @@ class QodNodeDecideSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll
     poolCatalog = key =>
       pools.get(key).flatMap(st => AuthzDecider.attachedCatalog(st.kindWire, st.metastore)),
     parentPoolsOf = _ => Nil,
+    tenantPolicies = _ => TenantPolicies(Nil, Nil),
     locations = new LocationRulesSource {
       def rulesFor(tenantId: String, userId: String): Either[String, LocationRules] =
         Right(LocationRules.Empty)

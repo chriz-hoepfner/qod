@@ -46,6 +46,7 @@
 #include "duckdb/parser/expression/columnref_expression.hpp"
 #include "duckdb/parser/expression/constant_expression.hpp"
 #include "duckdb/parser/parsed_data/alter_info.hpp"
+#include "duckdb/parser/parsed_data/alter_table_info.hpp"
 #include "duckdb/parser/parsed_data/create_index_info.hpp"
 #include "duckdb/parser/parsed_data/create_table_info.hpp"
 #include "duckdb/parser/parsed_data/create_trigger_info.hpp"
@@ -1450,14 +1451,15 @@ private:
 	void AddObject(const std::string &kind, const std::string &access, const std::string &catalog,
 	               const std::string &catalog_type, bool temporary, const std::string &schema, const std::string &name,
 	               const std::set<std::string> &columns, const std::string &via, bool renamed = false,
-	               bool dropped = false, bool replaced = false);
+	               bool dropped = false, bool replaced = false, std::map<std::string, JsonValue> rename = {});
 	void InSchema(const std::string &kind, const std::string &access, SchemaCatalogEntry &schema,
 	              const std::string &name, const std::set<std::string> &columns, const std::string &via);
 	void AddEntry(const std::string &kind, const std::string &access, InCatalogEntry &entry,
 	              const std::set<std::string> &columns, const std::string &via);
 	void AddTable(TableCatalogEntry &table, const std::string &access, const std::string &via);
 	void Returning(TableCatalogEntry &table, const std::string &via);
-	void Named(const std::string &kind, const std::string &access, const QualifiedName &name, const std::string &via);
+	void Named(const std::string &kind, const std::string &access, const QualifiedName &name, const std::string &via,
+	           std::map<std::string, JsonValue> rename = {});
 	void SchemaPath(const std::string &access, const QualifiedName &name, const std::string &via);
 	void DefaultQualification(Identifier &catalog, Identifier &schema);
 	Identifier DefaultDatabase();
@@ -1522,7 +1524,7 @@ private:
 void Walker::AddObject(const std::string &kind, const std::string &access, const std::string &catalog,
                        const std::string &catalog_type, bool temporary, const std::string &schema,
                        const std::string &name, const std::set<std::string> &columns, const std::string &via,
-                       bool renamed, bool dropped, bool replaced) {
+                       bool renamed, bool dropped, bool replaced, std::map<std::string, JsonValue> rename) {
 	if (!via.empty() && temporary) {
 		Unsupported("a temporary object inside a secure view");
 	}
@@ -1550,6 +1552,11 @@ void Walker::AddObject(const std::string &kind, const std::string &access, const
 	if (replaced) {
 		// Likewise: a read of a DuckLake table replaced since (CREATE OR REPLACE), under its successor's name.
 		members.emplace("replaced", JsonBool(true));
+	}
+	if (!rename.empty()) {
+		// Likewise: present only on an ALTER that renames (RenameOf), so every other description and its
+		// fingerprint is unchanged.
+		members.emplace("rename", JsonObject(std::move(rename)));
 	}
 	Add(objects_, JsonObject(std::move(members)));
 }
@@ -1637,7 +1644,7 @@ void Walker::InView(const std::string &catalog, const std::string &via) {
 }
 
 void Walker::Named(const std::string &kind, const std::string &access, const QualifiedName &name,
-                   const std::string &via) {
+                   const std::string &via, std::map<std::string, JsonValue> rename) {
 	if (name.Path().size() > 3) {
 		Unsupported("a nested schema");
 	}
@@ -1646,7 +1653,7 @@ void Walker::Named(const std::string &kind, const std::string &access, const Qua
 	DefaultQualification(catalog, schema);
 	auto found = Catalog::GetCatalogEntry(context_, catalog);
 	AddObject(kind, access, Text(catalog), found ? found->GetCatalogType() : "", found && found->IsTemporaryCatalog(),
-	          Text(schema), Text(name.Name()), {}, via);
+	          Text(schema), Text(name.Name()), {}, via, false, false, false, std::move(rename));
 }
 
 //! CREATE / DROP / ALTER SCHEMA: `name` is the schema's path, [catalog, schema] once DuckDB resolved it
@@ -2299,6 +2306,53 @@ void Walker::CreateTable(LogicalCreateTable &create, const std::string &via) {
 	}
 }
 
+//! What an ALTER renames, as the `rename` member of its object: `{"to"}` for a table or a view, `{"column",
+//! "to"}` for a column, `{"column", "field", "to"}` for a nested field (the column, then the path of
+//! fields below it to the one renamed). Empty for every other ALTER. Column and row policies match the
+//! names a statement reads, so the decider refuses a non-superuser a rename of what a policy names: the
+//! rename would leave the policy naming nothing.
+std::map<std::string, JsonValue> RenameOf(AlterInfo &info) {
+	std::map<std::string, JsonValue> rename;
+	if (info.type == AlterType::ALTER_TABLE) {
+		auto &table = info.Cast<AlterTableInfo>();
+		switch (table.alter_table_type) {
+		case AlterTableType::RENAME_TABLE:
+			rename.emplace("to", JsonString(Text(table.Cast<RenameTableInfo>().new_table_name)));
+			break;
+		case AlterTableType::RENAME_COLUMN: {
+			auto &column = table.Cast<RenameColumnInfo>();
+			rename.emplace("column", JsonString(Text(column.old_name)));
+			rename.emplace("to", JsonString(Text(column.new_name)));
+			break;
+		}
+		case AlterTableType::RENAME_FIELD: {
+			auto &field = table.Cast<RenameFieldInfo>();
+			if (field.column_path.empty()) {
+				Unsupported("a field rename that names no column");
+			}
+			std::vector<std::string> below;
+			for (idx_t i = 1; i < field.column_path.size(); i++) {
+				below.push_back(Text(field.column_path[i]));
+			}
+			rename.emplace("column", JsonString(Text(field.column_path[0])));
+			if (!below.empty()) {
+				rename.emplace("field", Strings(below));
+			}
+			rename.emplace("to", JsonString(Text(field.new_name)));
+			break;
+		}
+		default:
+			break;
+		}
+	} else if (info.type == AlterType::ALTER_VIEW) {
+		auto &view = info.Cast<AlterViewInfo>();
+		if (view.alter_view_type == AlterViewType::RENAME_VIEW) {
+			rename.emplace("to", JsonString(Text(view.Cast<RenameViewInfo>().new_view_name)));
+		}
+	}
+	return rename;
+}
+
 void Walker::Alter(AlterInfo &info, const std::string &via) {
 	if (info.type == AlterType::ALTER_DATABASE) {
 		Unsupported("ALTER DATABASE");
@@ -2315,7 +2369,7 @@ void Walker::Alter(AlterInfo &info, const std::string &via) {
 	if (kind == "view") {
 		kind = ViewKind(info.GetQualifiedName());
 	}
-	Named(kind, "alter", info.GetQualifiedName(), via);
+	Named(kind, "alter", info.GetQualifiedName(), via, RenameOf(info));
 }
 
 void Walker::Drop(DropInfo &info, const std::string &via) {

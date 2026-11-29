@@ -85,13 +85,16 @@ class AuthzDeciderSpec extends AnyFlatSpec with Matchers:
       opaReply: Either[String, (Int, String)] = Right((200, """{"result":{"allow":true}}""")),
       opaTtlSec: Int = 5,
       rulesThrow: Boolean = false,
-      opaCacheTtlSec: Int = 0
+      opaCacheTtlSec: Int = 0,
+      policies: Map[String, TenantPolicies] = Map.empty,
+      policiesThrow: Boolean = false
   ):
-    val rulesCalls = new AtomicInteger(0)
-    val rulesUsers = ListBuffer.empty[String]
-    val opaBodies  = ListBuffer.empty[String]
-    val opaCfg     = OpaConfig("qod", "", 500, opaTtlSec)
-    val decider    = new AuthzDecider(
+    val policyReads = new AtomicInteger(0)
+    val rulesCalls  = new AtomicInteger(0)
+    val rulesUsers  = ListBuffer.empty[String]
+    val opaBodies   = ListBuffer.empty[String]
+    val opaCfg      = OpaConfig("qod", "", 500, opaTtlSec)
+    val decider     = new AuthzDecider(
       tenantOf = Map(
         "acme"  -> Tenant("acme"),
         "opaco" -> Tenant("opaco", acl = TenantAcl(Some("opa"), Some("http://opa")))
@@ -106,6 +109,11 @@ class AuthzDeciderSpec extends AnyFlatSpec with Matchers:
         OpaPool  -> "opaco_lake"
       ).get,
       parentPoolsOf = _ => Nil,
+      tenantPolicies = tenant => {
+        policyReads.incrementAndGet()
+        if policiesThrow then throw new IllegalStateException("control plane down")
+        policies.getOrElse(tenant, TenantPolicies(Nil, Nil))
+      },
       locations = new LocationRulesSource {
         def rulesFor(tenantId: String, userId: String): Either[String, LocationRules] =
           rulesCalls.incrementAndGet()
@@ -1175,4 +1183,151 @@ class AuthzDeciderSpec extends AnyFlatSpec with Matchers:
     // A dry run gives the same refusal, OPA unasked.
     val dry = p.copy(context = p.context.map(_.copy(purpose = DecidePurpose.DryRun)))
     f.decider.dryRunPlan(dry, d) shouldBe (Decision.Refuse(textRefusal("current_query")), None)
+  }
+
+  // ---- renames of what a tenant's policies name ----
+
+  // Column and row policies match tables and columns by name, so a rename by a principal who holds
+  // none of them (a migrator, a tenant admin outside the policy roles) would leave them naming
+  // nothing: the policy holder would then read the new name raw. Alice holds DDL on
+  // acme_lake.staging and no policy; another role of her tenant holds the policies below.
+  private def renaming(
+      name: String,
+      to: String,
+      column: Option[String] = None,
+      field: List[String] = Nil,
+      kind: String = "table",
+      catalog: String = "acme_lake",
+      schema: String = "staging"
+  ) = plan(objects =
+    List(
+      obj(name, access = "alter", kind = kind, catalog = catalog, schema = schema)
+        .copy(rename = Some(DescribedRename(to, column, field)))
+    )
+  )
+
+  private val SsnMask =
+    RoleColumnPolicy("cp-r", "r-2", "*", "*", "accounts", "SSN", "mask", Some("'***'"))
+  private val RegionRow =
+    RoleRowPolicy("rp-r", "r-2", "acme_lake", "staging", "ledger", "region = 'EU'")
+  private val WildcardMask =
+    RoleColumnPolicy("cp-w", "r-2", "acme_lake", "staging", "*", "email", "deny", None)
+  private val ViewMask =
+    RoleColumnPolicy("cp-v", "r-2", "acme_lake", "staging", "v_people", "email", "deny", None)
+  private val AcmePolicies =
+    Map("acme" -> TenantPolicies(List(SsnMask, WildcardMask, ViewMask), List(RegionRow)))
+
+  private def namedByPolicy(what: String) =
+    s"$what is named by a policy; a superuser must rename it"
+
+  "a rename of a table a tenant policy names" should "be refused to a principal without the policy" in {
+    val f = new Fixture(policies = AcmePolicies)
+    refused(
+      renaming("accounts", "accounts2"),
+      namedByPolicy("table acme_lake.staging.accounts"),
+      f = f
+    )
+    refused(renaming("ledger", "ledger2"), namedByPolicy("table acme_lake.staging.ledger"), f = f)
+    refused(
+      renaming("v_people", "v_people2", kind = "view"),
+      namedByPolicy("view acme_lake.staging.v_people"),
+      f = f
+    )
+    // Names compare as DuckDB binds them: ASCII case folded.
+    refused(renaming("Accounts", "a2"), namedByPolicy("table acme_lake.staging.Accounts"), f = f)
+  }
+
+  it should "allow a rename of a table only wildcard scopes cover, or none" in {
+    val f = new Fixture(policies = AcmePolicies)
+    // The wildcard column policy still covers the table under its new name.
+    allow(renaming("orders_stage", "orders_old"), f = f)
+    // Another schema's table of the same name is not the policy's: the grants decide.
+    refused(
+      renaming("ledger", "ledger2", schema = "main"),
+      "user:alice lacks grants on acme_lake.main.ledger:alter",
+      f = f
+    )
+  }
+
+  "a rename of a column a column policy names" should "be refused, wildcard scopes included" in {
+    val f = new Fixture(policies = AcmePolicies)
+    refused(
+      renaming("accounts", "ssn2", column = Some("ssn")),
+      namedByPolicy("column acme_lake.staging.accounts.ssn"),
+      f = f
+    )
+    refused(
+      renaming("anything", "mail", column = Some("email")),
+      namedByPolicy("column acme_lake.staging.anything.email"),
+      f = f
+    )
+    // A nested field of a policy's column: the policy names the column it sits in.
+    refused(
+      renaming("accounts", "c", column = Some("ssn"), field = List("a")),
+      namedByPolicy("column acme_lake.staging.accounts.ssn"),
+      f = f
+    )
+    // Another column of the same table is not the policy's.
+    allow(renaming("accounts", "label", column = Some("name")), f = f)
+  }
+
+  "a rename of a column of a table a row policy covers" should "be refused, whatever the column" in {
+    val f = new Fixture(policies = AcmePolicies)
+    // The predicate binds its columns by name: renaming one away and adding another under its name
+    // would rebind it.
+    refused(
+      renaming("ledger", "region_old", column = Some("region")),
+      "column acme_lake.staging.ledger.region is on a table a row policy covers; a superuser must " +
+        "rename it",
+      f = f
+    )
+    refused(
+      renaming("ledger", "amount2", column = Some("amount")),
+      "column acme_lake.staging.ledger.amount is on a table a row policy covers; a superuser must " +
+        "rename it",
+      f = f
+    )
+  }
+
+  "an ALTER that renames nothing" should "never read the tenant's policies" in {
+    val f = new Fixture(policies = AcmePolicies)
+    allow(plan(objects = List(obj("accounts", access = "alter", schema = "staging"))), f = f)
+    f.policyReads.get shouldBe 0
+    allow(renaming("plain", "plain2"), f = f)
+    f.policyReads.get shouldBe 1
+  }
+
+  "a rename under policies the control plane cannot read" should "be unavailable, retryably" in {
+    val f = new Fixture(policiesThrow = true)
+    f.decider.decidePlan(principal(), renaming("accounts", "a2")) shouldBe
+      Decision.Unavailable(AuthzDecider.PoliciesUnavailable)
+  }
+
+  "a superuser" should "rename what a policy names" in {
+    val f    = new Fixture(policies = AcmePolicies)
+    val root = NodePrincipal("root", "root", None, superuser = true, system = false)
+    f.decider.decidePlan(DecidePrincipal(root, None), renaming("accounts", "a2")) shouldBe
+      Decision.Allow
+    f.policyReads.get shouldBe 0
+  }
+
+  "a rename on an OPA tenant" should "be refused by the same rule, before OPA is asked" in {
+    val mask =
+      RoleColumnPolicy("cp-o", "r-9", "opaco_lake", "main", "orders", "card", "deny", None)
+    val f = new Fixture(policies = Map("opaco" -> TenantPolicies(List(mask), Nil)))
+    f.decider.decidePlan(
+      OpaAlice,
+      renaming("orders", "orders2", catalog = "opaco_lake", schema = "main")
+    ) shouldBe Decision.Refuse(namedByPolicy("table opaco_lake.main.orders"))
+    f.decider.decidePlan(
+      OpaAlice,
+      renaming("orders", "c2", column = Some("card"), catalog = "opaco_lake", schema = "main")
+    ) shouldBe Decision.Refuse(namedByPolicy("column opaco_lake.main.orders.card"))
+    f.opaBodies shouldBe empty
+    // A rename no policy names goes to OPA, which allows it.
+    f.decider.decidePlan(
+      OpaAlice,
+      renaming("orders", "id2", column = Some("id"), catalog = "opaco_lake", schema = "main")
+    ) shouldBe Decision.Allow
+    f.opaBodies should have size 1
   }

@@ -23,6 +23,20 @@
   names the tables it touched, and `?table=` follows a live table by its id, as `table_history`
   does, so its list spans renames and starts at a `CREATE OR REPLACE`; a table no longer live is
   still matched by name.
+- **A rename can no longer detach a column or row policy.** Policies match tables and columns by
+  name, and a principal holding none of them could rename what they name: a migrator role or a
+  tenant admin with DDL rights (DDL alone, no read, was enough) ran `ALTER TABLE t RENAME COLUMN ssn
+  TO ssn2` or `ALTER TABLE t RENAME TO t2`, and the policy holders then read the new name with no
+  mask, deny or row filter wherever a grant covered it (`*.*.*` included). qod-node now describes
+  what an `ALTER` renames (a table, a view, a column or a nested field), and the decider refuses it
+  to every principal but superusers, in QoD and OPA modes alike: a table or view that a policy of
+  the tenant names exactly (a policy whose table is `*` still covers the new name), a column a
+  column policy covering the table names (wildcard scopes included), and any column of a table a
+  row policy covers, since its predicate binds the table's columns by name (`QoD: column <table>.<c>
+  is named by a policy; a superuser must rename it`). A superuser's rename is allowed as before,
+  and leaves the policies naming the old names: re-scope them yourself, or the mask, deny or row
+  filter stops applying to the renamed object. Restart every node after upgrading: a node started
+  before it describes no rename, so it keeps allowing them.
 
 ## 0.15.2
 

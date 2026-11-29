@@ -109,6 +109,10 @@ class DescriptionContractSpec extends AnyFlatSpec with Matchers:
     "ddl_drop_secure_view"    -> Refuse("drop secure view memory.main.sv is superuser-only"),
     "ddl_drop_table"          -> lacks("memory.main.n0:drop"),
     "ddl_replace_secure_view" -> Refuse("create secure view memory.main.sv is superuser-only"),
+    // renames: no policy of the tenant names t or st, so the grants decide
+    "ddl_rename_column" -> lacks("memory.main.t:alter"),
+    "ddl_rename_field"  -> lacks("memory.main.st:alter"),
+    "ddl_rename_table"  -> lacks("memory.main.t:alter"),
     // writes
     "delete_returning"           -> Allow,
     "delete_where"               -> Allow,
@@ -271,6 +275,7 @@ class DescriptionContractSpec extends AnyFlatSpec with Matchers:
           .attachedCatalog(TenantDbKind.DuckLake.wireValue, Map("dbName" -> "acme_lake"))
       ).get(_).flatten,
       parentPoolsOf = _ => Nil,
+      tenantPolicies = _ => TenantPolicies(Nil, Nil),
       locations = new LocationRulesSource {
         def rulesFor(tenantId: String, userId: String): Either[String, LocationRules] =
           Right(
@@ -364,6 +369,15 @@ class DescriptionContractSpec extends AnyFlatSpec with Matchers:
         decide(text, DecidePrincipal(NodePrincipal.System, None)) shouldBe Decision.Allow
       }
     }
+
+  "a golden ALTER" should "carry what it renames, and nothing when it renames nothing" in {
+    def renameOf(name: String) = decoded(goldens(name)).objects.map(_.rename)
+    renameOf("ddl_rename_table") shouldBe List(Some(DescribedRename("t2", None, Nil)))
+    renameOf("ddl_rename_column") shouldBe List(Some(DescribedRename("w", Some("v"), Nil)))
+    renameOf("ddl_rename_field") shouldBe List(Some(DescribedRename("c", Some("s"), List("a"))))
+    renameOf("ddl_alter_view") shouldBe List(Some(DescribedRename("pv2", None, Nil)))
+    renameOf("ddl_alter_table") shouldBe List(None)
+  }
 
   "a golden read through a secure view" should "decide on the view's grant alone" in {
     val viaGoldens = goldens.keySet.toList.filter { name =>

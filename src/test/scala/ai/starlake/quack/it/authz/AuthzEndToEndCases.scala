@@ -2915,6 +2915,42 @@ abstract class AuthzEndToEndCases(
     finally admin("lake", s"DROP VIEW IF EXISTS $view")
   }
 
+  "a rename of what a policy names" should "be refused by the node to a principal without the policy" in {
+    ready()
+    feedRange // feed_a, whose email column mona reads masked
+    // bob holds the default `*.*.* ALL` (DDL included) and no policy: renaming feed_a or its email
+    // away would leave mona's mask naming nothing, so a grant covering the new name would read it
+    // raw. The node refuses both, and feed_a keeps its names.
+    refused(
+      "bob",
+      "lake",
+      s"ALTER TABLE $lake.main.feed_a RENAME COLUMN email TO email_raw",
+      node = s"QoD: column $lake.main.feed_a.email is named by a policy; a superuser must rename it"
+    )
+    refused(
+      "bob",
+      "lake",
+      s"ALTER TABLE $lake.main.feed_a RENAME TO feed_raw",
+      node = s"QoD: table $lake.main.feed_a is named by a policy; a superuser must rename it"
+    )
+    allowed("mona", "lake", s"SELECT email FROM $lake.main.feed_a WHERE id = 1", Some(List("***")))
+    // A table no policy names renames as before, one per door.
+    doors.foreach { d =>
+      val table = s"rn_free_${d.toString.toLowerCase}"
+      admin("lake", s"CREATE OR REPLACE TABLE $lake.main.$table (id INTEGER, v VARCHAR)")
+      try
+        withClue(s"[$d] ") {
+          as(d, "bob", "lake", s"ALTER TABLE $lake.main.$table RENAME COLUMN v TO w") shouldBe
+            a[Right[?, ?]]
+          as(d, "bob", "lake", s"ALTER TABLE $lake.main.$table RENAME TO ${table}_2") shouldBe
+            a[Right[?, ?]]
+        }
+      finally
+        admin("lake", s"DROP TABLE IF EXISTS $lake.main.$table")
+        admin("lake", s"DROP TABLE IF EXISTS $lake.main.${table}_2")
+    }
+  }
+
   "DuckLake maintenance, CHECKPOINT and option setting" should "be the superusers'" in {
     ready()
     List(
