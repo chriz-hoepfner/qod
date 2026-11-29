@@ -162,8 +162,45 @@ void PolicyBudget() {
 	              "byte budget", "encoded handle bounded before decoding");
 }
 
+//! A policy naming no catalog, schema or table, or only ASCII whitespace there, refuses the handle,
+//! as the manager never signs one.
+void BlankPolicyScopes() {
+	auto with = [](const std::string &member, const std::string &policies) {
+		auto payload = Payload();
+		auto empty = "\"" + member + "\":[]";
+		payload.replace(payload.find(empty), empty.size(), "\"" + member + "\":" + policies);
+		return Sign(payload);
+	};
+	auto row = [](const std::string &catalog, const std::string &schema, const std::string &table) {
+		return "[{\"id\":\"r1\",\"catalog\":\"" + catalog + "\",\"schema\":\"" + schema + "\",\"table\":\"" +
+		       table + "\",\"sql\":\"owner = 'alice'\"}]";
+	};
+	auto column = [](const std::string &catalog, const std::string &schema, const std::string &table) {
+		return "[{\"id\":\"c1\",\"catalog\":\"" + catalog + "\",\"schema\":\"" + schema + "\",\"table\":\"" +
+		       table + "\",\"column\":\"c\",\"action\":\"deny\",\"sql\":\"\"}]";
+	};
+	Expect(qod::VerifyHandle(with("rowPolicies", row("*", "main", "t")), kKey, kNode, kNow).row_policies.size() == 1,
+	       "row policy with a scope");
+	Expect(qod::VerifyHandle(with("columnPolicies", column("db", "*", " t")), kKey, kNode, kNow)
+	               .column_policies.size() == 1,
+	       "column policy whose table holds a space among other characters");
+	for (std::string blank : {"", " ", "   ", "\\t", " \\n\\r ", "\\f\\u000b"}) {
+		for (int part = 0; part < 3; ++part) {
+			auto catalog = part == 0 ? blank : "db";
+			auto schema = part == 1 ? blank : "main";
+			auto table = part == 2 ? blank : "t";
+			ExpectRefused([&] { qod::VerifyHandle(with("rowPolicies", row(catalog, schema, table)), kKey, kNode, kNow); },
+			              "invalid row policy", "blank row policy scope");
+			ExpectRefused(
+			    [&] { qod::VerifyHandle(with("columnPolicies", column(catalog, schema, table)), kKey, kNode, kNow); },
+			    "invalid column policy", "blank column policy scope");
+		}
+	}
+}
+
 int main(int argc, char **argv) {
 	PolicyBudget();
+	BlankPolicyScopes();
 	// ---- json
 	auto doc = qod::ParseJson(" {\"a\": [1, -2, true, null, \"x\\n\\u00e9\\ud83e\\udd86\"], \"b\": {\"c\": false}} ");
 	Expect(doc.Get("a", qod::JsonValue::Kind::ARRAY).array.size() == 5, "json array");

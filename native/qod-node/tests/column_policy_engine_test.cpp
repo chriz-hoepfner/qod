@@ -7,6 +7,7 @@
 #include "node_hooks.hpp"
 #include "test_handles.hpp"
 
+#include <cstdlib>
 #include <iostream>
 #include <filesystem>
 
@@ -18,12 +19,11 @@ int64_t now = 1761200000000;
 int tamper = 0;
 struct Client : ClientContextState {};
 
-std::string Run(Connection &con, const std::string &sql) {
-	auto result = con.Query(sql);
-	if (result->HasError())
-		return "ERROR: " + result->GetError();
+std::string Rows(QueryResult &result) {
+	if (result.HasError())
+		return "ERROR: " + result.GetError();
 	std::string out;
-	while (auto chunk = result->FetchRaw()) {
+	while (auto chunk = result.FetchRaw()) {
 		for (idx_t row = 0; row < chunk->size(); ++row) {
 			for (idx_t col = 0; col < chunk->ColumnCount(); ++col) {
 				out += (out.empty() ? "" : ",") + chunk->GetValue(col, row).ToString();
@@ -31,6 +31,10 @@ std::string Run(Connection &con, const std::string &sql) {
 		}
 	}
 	return out;
+}
+
+std::string Run(Connection &con, const std::string &sql) {
+	return Rows(*con.Query(sql));
 }
 
 void Expect(const std::string &what, const std::string &got, const std::string &expected) {
@@ -96,7 +100,9 @@ int main() {
 	                  "CREATE TABLE \"Clés\"(id INTEGER, secret VARCHAR); "
 	                  "INSERT INTO \"Clés\" VALUES(1,'raw-unicode'); "
 	                  "CREATE TABLE dotted(\"a.b\" VARCHAR, key VARCHAR, current_date VARCHAR); "
-	                  "INSERT INTO dotted VALUES('raw-dot','raw-key','raw-date')"),
+	                  "INSERT INTO dotted VALUES('raw-dot','raw-key','raw-date'); "
+	                  "CREATE TABLE stamps(stamped VARCHAR); "
+	                  "INSERT INTO stamps VALUES('2026-01-01 23:30:00+00')"),
 	       "1");
 	Connection user(db);
 	user.context->registered_state->Insert(qod::kQuackSessionKey, make_shared_ptr<Client>());
@@ -282,6 +288,15 @@ int main() {
 	install();
 	Refused("view-scoped policy is explicit refusal", Run(user, "SELECT renamed FROM v"),
 	        "column policy scoped to a view");
+	Run(setup, "CREATE MACRO memory.main.docs_m() AS TABLE SELECT * FROM memory.main.docs; "
+	           "CREATE SECURE VIEW msv AS SELECT secret FROM main.docs_m()");
+	auto macro_policy = mask;
+	macro_policy.table = "docs_m";
+	macro_policy.sql = "'x'";
+	handle.column_policies = {macro_policy};
+	install();
+	Refused("table-macro-scoped policy is explicit refusal", Run(user, "SELECT secret FROM msv"),
+	        "column policy scoped to a table macro");
 	handle.column_policies = {mask};
 	install();
 	Refused("writes to covered table", Run(user, "INSERT INTO docs VALUES(3,'alice','new')"), "column-policy table");
@@ -298,6 +313,59 @@ int main() {
 	handle.column_policies = {deny};
 	install();
 	Refused("prepared mask to deny", Run(user, "EXECUTE p"), "column is denied");
+	handle.column_policies = {mask};
+	install();
+
+	// A mask binds and runs under the session's settings, so one a caller SET (TimeZone, calendar,
+	// the dialect settings) could change what it shows: a masked column is unreadable while any
+	// setting other than schema / search_path is set, as for row policies.
+	Expect("set search_path", Run(user, "SET search_path='main'"), "");
+	Expect("mask under search_path", Run(user, "SELECT secret FROM docs WHERE id=1"), "raw-alice!");
+	Expect("reset search_path", Run(user, "RESET search_path"), "");
+	for (auto setting : {"TimeZone", "calendar", "integer_division", "default_order", "old_implicit_casting"}) {
+		std::string name = setting;
+		std::string value = name == "TimeZone"        ? "'Pacific/Kiritimati'"
+		                    : name == "calendar"      ? "'japanese'"
+		                    : name == "default_order" ? "'DESC'"
+		                                              : "true";
+		Expect("set " + name, Run(user, "SET SESSION " + name + "=" + value), "");
+		Refused("caller " + name + " cannot steer a mask", Run(user, "SELECT secret FROM docs WHERE id=1"),
+		        "original column type");
+		Expect("unmasked column under " + name, Run(user, "SELECT id FROM docs WHERE id=1"), "1");
+		Expect("reset " + name, Run(user, "RESET SESSION " + name), "");
+	}
+	Expect("mask after resets", Run(user, "SELECT secret FROM docs WHERE id=1"), "raw-alice!");
+	// A statement prepared before the SET would run its mask under the new setting: it is bound
+	// again when executed, and refused.
+	auto stamp = mask;
+	stamp.table = "stamps";
+	stamp.column = "stamped";
+	stamp.sql = "CAST(TRY_CAST(stamped AS TIMESTAMPTZ) AS VARCHAR) || '!'";
+	handle.column_policies = {stamp};
+	install();
+	Expect("prepare masked timestamp", Run(user, "PREPARE tz AS SELECT stamped FROM stamps"), "");
+	auto bound_stamp = Run(user, "EXECUTE tz");
+	auto masked = !bound_stamp.empty() && bound_stamp.rfind("ERROR: ", 0) != 0 && bound_stamp.back() == '!';
+	Expect("prepared timestamp mask applies", masked ? "masked" : bound_stamp, "masked");
+	for (auto setting : {"TimeZone", "calendar"}) {
+		std::string name = setting;
+		Expect("set " + name + " after prepare",
+		       Run(user, "SET SESSION " + name + "=" + (name == "TimeZone" ? "'Pacific/Kiritimati'" : "'japanese'")),
+		       "");
+		Refused("prepared mask refused after " + name, Run(user, "EXECUTE tz"), "original column type");
+		Expect("reset " + name + " after prepare", Run(user, "RESET SESSION " + name), "");
+		Expect("prepared mask after " + name + " reset", Run(user, "EXECUTE tz"), bound_stamp);
+	}
+	{
+		// The client API's prepared statement, as a protocol client holds one.
+		auto api = user.Prepare("SELECT stamped FROM stamps");
+		auto first = api->Execute();
+		Expect("API prepared mask", Rows(*first), bound_stamp);
+		Expect("set TimeZone after API prepare", Run(user, "SET SESSION TimeZone='Pacific/Kiritimati'"), "");
+		auto second = api->Execute();
+		Refused("API prepared mask refused after TimeZone", Rows(*second), "original column type");
+		Expect("reset TimeZone after API prepare", Run(user, "RESET SESSION TimeZone"), "");
+	}
 	handle.column_policies = {mask};
 	install();
 	tamper = 1;
@@ -377,7 +445,13 @@ int main() {
 	handle.column_policies.push_back(deny);
 	install();
 	Refused("large set retains applicable deny", Run(user, "SELECT secret FROM docs WHERE id=1"), "column is denied");
+	// Optional on developer machines, as in row_policy_engine_test; QOD_NODE_REQUIRE_DUCKLAKE=1 makes
+	// a failed LOAD a failure.
 	auto loaded = Run(setup, "LOAD ducklake");
+	auto required = std::getenv("QOD_NODE_REQUIRE_DUCKLAKE");
+	if (required && std::string(required) == "1") {
+		Expect("DuckLake loads (QOD_NODE_REQUIRE_DUCKLAKE=1)", loaded, "");
+	}
 	if (loaded.rfind("ERROR: ", 0) != 0) {
 		auto dir = std::filesystem::temp_directory_path() / ("qod-column-policy-" + std::to_string(qod::SystemNowMs()));
 		std::filesystem::create_directories(dir);
@@ -395,6 +469,12 @@ int main() {
 		Expect("DuckLake computed view", Run(user, "SELECT value FROM lake.main.v ORDER BY id"), "RAW-ALICE!,RAW-BOB!");
 		Expect("DuckLake historical read", Run(user, "SELECT secret FROM lake.main.docs AT (VERSION => 1) ORDER BY id"),
 		       "raw-alice!,raw-bob!");
+		Expect("DuckLake prepare", Run(user, "PREPARE lake_p AS SELECT secret FROM lake.main.docs WHERE id=1"), "");
+		Expect("DuckLake prepared mask", Run(user, "EXECUTE lake_p"), "raw-alice!");
+		Expect("DuckLake set TimeZone after prepare", Run(user, "SET SESSION TimeZone='Pacific/Kiritimati'"), "");
+		Refused("DuckLake prepared mask refused after TimeZone", Run(user, "EXECUTE lake_p"), "original column type");
+		Expect("DuckLake reset TimeZone", Run(user, "RESET SESSION TimeZone"), "");
+		Expect("DuckLake prepared mask after reset", Run(user, "EXECUTE lake_p"), "raw-alice!");
 		handle.row_policies = {{"rl", "lake", "main", "docs", "secret='raw-alice'"}};
 		install();
 		Expect("DuckLake raw RLS before mask", Run(user, "SELECT secret FROM lake.main.docs"), "raw-alice!");
@@ -405,7 +485,7 @@ int main() {
 		Run(setup, "DETACH lake");
 		std::filesystem::remove_all(dir);
 	} else {
-		std::cout << "DuckLake cases skipped: pinned extension is not installed\n";
+		std::cout << "DuckLake cases skipped: LOAD ducklake failed: " << loaded << "\n";
 	}
 	std::cout << "column policy engine: " << checks << " checks, " << failures << " failures\n";
 	return failures ? 1 : 0;

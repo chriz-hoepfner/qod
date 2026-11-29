@@ -78,8 +78,8 @@ Handle VerifyHandle(const std::string &text, const std::string &node_key, const 
 			    p.Get("id", JsonValue::Kind::STRING).string, p.Get("catalog", JsonValue::Kind::STRING).string,
 			    p.Get("schema", JsonValue::Kind::STRING).string, p.Get("table", JsonValue::Kind::STRING).string,
 			    p.Get("sql", JsonValue::Kind::STRING).string};
-			if (policy.id.empty() || policy.catalog.empty() || policy.schema.empty() || policy.table.empty() ||
-			    policy.sql.empty() || policy.sql.size() > 65536) {
+			if (policy.id.empty() || BlankPolicyScope(policy.catalog) || BlankPolicyScope(policy.schema) ||
+			    BlankPolicyScope(policy.table) || policy.sql.empty() || policy.sql.size() > 65536) {
 				throw std::invalid_argument("invalid row policy");
 			}
 			handle.row_policies.push_back(std::move(policy));
@@ -90,8 +90,8 @@ Handle VerifyHandle(const std::string &text, const std::string &node_key, const 
 			    p.Get("schema", JsonValue::Kind::STRING).string, p.Get("table", JsonValue::Kind::STRING).string,
 			    p.Get("column", JsonValue::Kind::STRING).string, p.Get("action", JsonValue::Kind::STRING).string,
 			    p.Get("sql", JsonValue::Kind::STRING).string};
-			if (policy.id.empty() || policy.catalog.empty() || policy.schema.empty() || policy.table.empty() ||
-			    policy.column.empty() || policy.sql.size() > 4096 ||
+			if (policy.id.empty() || BlankPolicyScope(policy.catalog) || BlankPolicyScope(policy.schema) ||
+			    BlankPolicyScope(policy.table) || policy.column.empty() || policy.sql.size() > 4096 ||
 			    (policy.action != "deny" && policy.action != "mask") ||
 			    (policy.action == "mask" && policy.sql.empty()) || (policy.action == "deny" && !policy.sql.empty())) {
 				throw std::invalid_argument("invalid column policy");

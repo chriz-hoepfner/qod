@@ -8,6 +8,7 @@
 #include "row_policies.hpp"
 #include "test_handles.hpp"
 
+#include <cstdlib>
 #include <iostream>
 #include <filesystem>
 
@@ -172,6 +173,35 @@ int main() {
 	handle.row_policies[0].sql = "owner = 'alice'";
 	install();
 	Expect("rebind after signed policy changes at same version", Run(user, "EXECUTE visible"), "1");
+	// A predicate bound before a SET would run under the new setting (a timestamp's hour follows
+	// TimeZone): the prepared statement is bound again, and refused, rather than run as bound.
+	Run(setup, "CREATE TABLE stamps(id INTEGER, stamped VARCHAR); "
+	           "INSERT INTO stamps VALUES (1,'2026-01-01 23:30:00+00'),(2,'2026-01-01 08:00:00+00')");
+	handle.row_policies.push_back(
+	    {"p-stamp", "memory", "main", "stamps", "hour(TRY_CAST(stamped AS TIMESTAMPTZ)) >= 12"});
+	++handle.policy_version;
+	install();
+	Expect("prepare timestamp predicate", Run(user, "PREPARE stamped AS SELECT count(*) FROM stamps"), "");
+	auto bound_count = Run(user, "EXECUTE stamped");
+	Expect("prepared timestamp predicate runs", bound_count.rfind("ERROR: ", 0) == 0 ? bound_count : "ran", "ran");
+	for (auto setting : {"TimeZone", "calendar"}) {
+		std::string name = setting;
+		Expect("set " + name + " after prepare",
+		       Run(user, "SET SESSION " + name + "=" + (name == "TimeZone" ? "'Pacific/Kiritimati'" : "'japanese'")),
+		       "");
+		Refused("prepared predicate refused after " + name, Run(user, "EXECUTE stamped"), "could not be bound");
+		Expect("reset " + name + " after prepare", Run(user, "RESET SESSION " + name), "");
+		Expect("prepared predicate after " + name + " reset", Run(user, "EXECUTE stamped"), bound_count);
+	}
+	// The session still holds policies: a prepared statement that reads no protected table is bound
+	// again and runs.
+	Expect("set TimeZone while holding policies", Run(user, "SET SESSION TimeZone='UTC'"), "");
+	Expect("prepare a statement reading no protected table", Run(user, "PREPARE plain AS SELECT 41 + 1"), "");
+	Expect("it runs under the setting", Run(user, "EXECUTE plain"), "42");
+	Expect("reset after unprotected", Run(user, "RESET SESSION TimeZone"), "");
+	handle.row_policies.pop_back();
+	++handle.policy_version;
+	install();
 	handle.row_policies.push_back({"p2", "memory", "main", "docs", "id = 2"});
 	++handle.policy_version;
 	install();
@@ -240,6 +270,18 @@ int main() {
 	++handle.policy_version;
 	install();
 	Refused("view-scoped policy", Run(user, "SELECT id FROM v"), "scoped to a view");
+	// Row policies attach to table scans only, so one naming a table macro would filter nothing: it
+	// refuses, as one naming a view does.
+	Run(setup, "CREATE MACRO memory.main.docs_m() AS TABLE SELECT * FROM memory.main.docs; "
+	           "CREATE SECURE VIEW msv AS SELECT id FROM main.docs_m()");
+	handle.row_policies[0].table = "docs_m";
+	++handle.policy_version;
+	install();
+	Refused("table-macro-scoped policy", Run(user, "SELECT count(*) FROM msv"), "row policy scoped to a table macro");
+	handle.row_policies[0].table = "other_m";
+	++handle.policy_version;
+	install();
+	Expect("policy on another macro leaves the macro readable", Run(user, "SELECT count(*) FROM msv"), "2");
 	handle.row_policies[0].table = "docs";
 	++handle.policy_version;
 	install();
@@ -268,8 +310,14 @@ int main() {
 	admin.context->registered_state->Insert(qod::kQuackSessionKey, make_shared_ptr<Client>());
 	Expect("superuser install", Run(admin, qod_test::Prelude(qod_test::MintWith(handle))), "true");
 	Expect("superuser bypass", Run(admin, "SELECT count(*) FROM docs"), "2");
-	// The extension is optional on developer machines; CI stages the pinned DuckLake build.
+	// The extension is optional on developer machines: its cases are skipped when LOAD ducklake fails
+	// (not installed and no network to install it). QOD_NODE_REQUIRE_DUCKLAKE=1, set by the CI jobs
+	// that install it before ctest, makes a failed LOAD a failure instead.
 	auto loaded = Run(setup, "LOAD ducklake");
+	auto required = std::getenv("QOD_NODE_REQUIRE_DUCKLAKE");
+	if (required && std::string(required) == "1") {
+		Expect("DuckLake loads (QOD_NODE_REQUIRE_DUCKLAKE=1)", loaded, "");
+	}
 	if (loaded.rfind("ERROR: ", 0) != 0) {
 		auto dir = std::filesystem::temp_directory_path() / ("qod-row-policy-" + std::to_string(qod::SystemNowMs()));
 		std::filesystem::create_directories(dir);
@@ -299,7 +347,7 @@ int main() {
 		Run(setup, "DETACH lake");
 		std::filesystem::remove_all(dir);
 	} else {
-		std::cout << "DuckLake cases skipped: pinned extension is not installed" << std::endl;
+		std::cout << "DuckLake cases skipped: LOAD ducklake failed: " << loaded << std::endl;
 	}
 	Expect("row policy refusal metric", authz->Stats().row_policy_refusals.load() > 0 ? "counted" : "absent", "counted");
 	std::cout << "row_policy_engine: " << checks << " checks, " << failures << " failures" << std::endl;
