@@ -27,6 +27,25 @@
   line per stored row or column policy whose catalog, schema or table is blank after trim
   (`BlankPolicyScopeReport`), naming tenant, role and policy id: delete each and create it again.
 
+- **A session setting now makes masked columns unreadable for that session.** A column mask binds
+  and runs under the session's settings, and a tenant user may SET some that change its result:
+  `TimeZone` and `calendar` move the text of a timestamp a mask renders, so sweeping `TimeZone`
+  could reveal a hidden hour. The node now refuses a mask, as it already refused a row predicate,
+  while the session has set any setting of DuckDB or of an extension other than `schema` and
+  `search_path`, or while a default collation is in effect (before, only `default_collation`,
+  `integer_division`, `ieee_floating_point_ops` and `lambda_syntax`). A read of a masked column
+  answers `QoD: column mask cannot be applied safely with its original column type` until the
+  session RESETs the setting; columns without a mask read as before, and `SET schema` / `SET
+  search_path` keep working. A statement prepared before such a SET is bound again when it is
+  executed in a session holding row or column policies, so it is refused the same way instead of
+  running its mask or predicate under the new setting.
+- **A row policy scoped to a user table macro refuses the read.** Row policies apply to table
+  scans only, so one naming a table macro a secure view expands filtered nothing, while a column
+  policy so scoped already refused. The node now answers `a row policy scoped to a table macro;
+  scope it to its base tables instead`, as for a view.
+- **A signed policy naming a blank catalog, schema or table is refused by the node.** A row or
+  column policy whose catalog, schema or table is empty or only ASCII whitespace now refuses the
+  whole handle or policy snapshot, as an empty one did, so the statement fails closed.
 - **A table's snapshot list holds all of its commits** (#313). `GET
   /api/catalog/tenant/<t>/database/<db>/snapshots?table=<schema>.<table>` left out every snapshot
   of an inlined write (`inlined_insert`, `inlined_delete`, which DuckDB 2.0 uses for small writes)

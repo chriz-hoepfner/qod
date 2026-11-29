@@ -66,7 +66,8 @@ PolicySnapshot PolicyClient::Fetch(const Handle &handle, const std::string &text
 			    p.Get("id", JsonValue::Kind::STRING).string, p.Get("catalog", JsonValue::Kind::STRING).string,
 			    p.Get("schema", JsonValue::Kind::STRING).string,
 			    p.Get("table", JsonValue::Kind::STRING).string, p.Get("sql", JsonValue::Kind::STRING).string};
-			if (row.id.empty() || row.catalog.empty() || row.schema.empty() || row.table.empty())
+			if (row.id.empty() || BlankPolicyScope(row.catalog) || BlankPolicyScope(row.schema) ||
+			    BlankPolicyScope(row.table))
 				throw std::runtime_error("invalid policy snapshot entry");
 			if (kind == "row") {
 				if (row.sql.empty() || row.sql.size() > 65536)
@@ -80,7 +81,7 @@ PolicySnapshot PolicyClient::Fetch(const Handle &handle, const std::string &text
 				                    p.Get("column", JsonValue::Kind::STRING).string,
 				                    p.Get("action", JsonValue::Kind::STRING).string,
 				                    row.sql};
-				if (column.column.empty() || column.sql.size() > 4096 ||
+				if (BlankPolicyScope(column.column) || column.sql.size() > 4096 ||
 				    (column.action != "mask" && column.action != "deny") ||
 				    (column.action == "mask" && column.sql.empty()) ||
 				    (column.action == "deny" && !column.sql.empty()))

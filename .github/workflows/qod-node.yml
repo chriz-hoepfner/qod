@@ -130,6 +130,11 @@ jobs:
           cmake -S native/qod-node -B native/qod-node/build -DCMAKE_BUILD_TYPE=Release \
             -DQOD_NODE_TESTS=ON -DDUCKDB_HOME="$DUCKDB_HOME"
           cmake --build native/qod-node/build --config Release
+          # The row and column policy engine tests run their DuckLake cases only when LOAD ducklake
+          # works: install it with the release CLI (the tests load from the same ~/.duckdb) and make
+          # a failed LOAD a test failure rather than a skip.
+          "$DUCKDB_CLI" -c 'INSTALL ducklake;'
+          export QOD_NODE_REQUIRE_DUCKLAKE=1
           ctest --test-dir native/qod-node/build --output-on-failure --timeout 300
 
       # The spill folder's foreign-owner cases chown to another user, so they need root: the run above

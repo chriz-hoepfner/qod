@@ -24,6 +24,16 @@ struct RowPolicy {
 bool RowPolicyMatches(const RowPolicy &policy, const std::string &catalog, const std::string &schema,
                       const std::string &table);
 
+//! True when a policy's catalog, schema or table `name` is empty or ASCII whitespace only: no object
+//! is named so the manager would scope a policy to, and a signed one refuses the handle or snapshot.
+bool BlankPolicyScope(const std::string &name);
+
+//! True when a row predicate or a column mask would not bind and run under the default settings: a
+//! default collation is in effect, or the session set any setting of its own (DuckDB's or an
+//! extension's, TimeZone and Calendar included) other than `schema` and `search_path`. Both policy
+//! binders refuse then, and a prepared statement is bound again: a short denylist drifts.
+bool PolicySettingsOverridden(duckdb::ClientContext &context);
+
 //! A node-created optimization boundary, not a catalog view and never a definer-rights boundary.
 //! SQL cannot construct one. DuckDB's secure-view optimizer protects caller expressions from being
 //! evaluated on rows removed by its child filter, including when filter pushdown is enabled.

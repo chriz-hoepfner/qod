@@ -903,6 +903,16 @@ private:
 	}
 
 	void Macro(CatalogEntry &entry, CatalogEntryRetriever &retriever, Rules rules) {
+		// Policies apply to base-table scans only: one naming a user table macro would filter or mask
+		// nothing, so it refuses the read, as one naming a view does.
+		if (entry.type == CatalogType::TABLE_MACRO_ENTRY && !BuiltIn(entry) && row_policies_) {
+			for (auto &p : *row_policies_) {
+				if (p.table != "*" && RowPolicyMatches(p, Text(entry.ParentCatalog().GetName()),
+				                                       Text(entry.ParentSchema().name), Text(entry.name))) {
+					Unsupported("a row policy scoped to a table macro; scope it to its base tables instead");
+				}
+			}
+		}
 		if (entry.type == CatalogType::TABLE_MACRO_ENTRY && !BuiltIn(entry) && column_policies_) {
 			for (auto &p : *column_policies_) {
 				if (p.table != "*" && ColumnPolicyMatches(p, Text(entry.ParentCatalog().GetName()),

@@ -20,6 +20,7 @@ int main(int argc, char **) {
 	int calls = 0;
 	bool corrupt = false;
 	bool invalid_column = false;
+	int blank_scope = 0;
 	auto answer = [&](const std::string &body) {
 		++calls;
 		auto request = ParseJson(body);
@@ -32,13 +33,13 @@ int main(int argc, char **) {
 				                           {"id", JsonString("p-" + std::to_string(i))},
 				                           {"catalog", JsonString("memory")},
 				                           {"schema", JsonString("main")},
-				                           {"table", JsonString(i == 0 ? "docs" : "unrelated")},
+				                           {"table", JsonString(i == 0 ? "docs" : blank_scope == 1 && i == 1 ? " \t" : "unrelated")},
 				                           {"sql", JsonString("owner = 'alice'")}}));
 			else
 				rows.push_back(JsonObject({{"kind", JsonString("column")},
 				                           {"id", JsonString("p-" + std::to_string(i))},
 				                           {"catalog", JsonString("memory")},
-				                           {"schema", JsonString("main")},
+				                           {"schema", JsonString(blank_scope == 2 && i == 301 ? "  " : "main")},
 				                           {"table", JsonString(i == 300 ? "docs" : "unrelated")},
 				                           {"column", JsonString("owner")},
 				                           {"action", JsonString(invalid_column ? "raw" : "mask")},
@@ -94,6 +95,17 @@ int main(int argc, char **) {
 	}
 	Check(refused, "malformed column policy refuses the entire snapshot");
 	invalid_column = false;
+	for (blank_scope = 1; blank_scope <= 2; ++blank_scope) {
+		refused = false;
+		try {
+			client.Fetch(handle, "handle");
+		} catch (std::exception &) {
+			refused = true;
+		}
+		Check(refused, blank_scope == 1 ? "a blank row policy table refuses the entire snapshot"
+		                                : "a blank column policy schema refuses the entire snapshot");
+	}
+	blank_scope = 0;
 	Check(client.Fetch(handle, "handle").columns.size() == 300, "partial snapshots never enter the cache");
 	if (argc > 1) {
 		qod_test::TestHttpServer server([&](const qod_test::HttpRequest &request) {
