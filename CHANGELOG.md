@@ -23,6 +23,23 @@
   names the tables it touched, and `?table=` follows a live table by its id, as `table_history`
   does, so its list spans renames and starts at a `CREATE OR REPLACE`; a table no longer live is
   still matched by name.
+- **A tenant admin can no longer change another tenant's RBAC rows while a replica's cache lags.**
+  The tenant that owns a role, a group, a role permission, a column policy or a row policy was read
+  from the replica's in-memory RBAC cache, and the scope check admits an id it cannot place (so the
+  handler can answer 404). A row the control plane held but the cache did not yet (during a
+  restore, or before a peer's notification arrived) therefore let a tenant-A admin update or delete
+  a tenant-B policy, permission, role or group. Ownership is now read from the control plane, and
+  so are the existence and tenant checks of the role, group, membership and pool-grant writes; a
+  missing id still answers 404.
+- **A statement is authorized against one generation of the RBAC graph.** A cache reload cleared
+  and refilled the cached graph while handshakes read it, so a principal could be resolved with a
+  direct role's table grant but without a group-derived role, and so without that role's row
+  filter, column deny or mask. The graph is now one immutable value replaced in a single write, and
+  each effective-set resolution reads one value throughout.
+- **A handshake whose user is deleted while it is resolved is refused.** A tenant user's row that
+  disappeared between identification and the effective-set lookup was given an empty set, so an
+  OPA tenant's OPA decided without the user's memberships. The handshake is now refused as for an
+  unknown user.
 
 ## 0.15.2
 
