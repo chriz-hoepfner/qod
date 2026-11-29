@@ -40,6 +40,15 @@
   disappeared between identification and the effective-set lookup was given an empty set, so an
   OPA tenant's OPA decided without the user's memberships. The handshake is now refused as for an
   unknown user.
+- **A personal access token restricted to some roles fills row policies with its owner's roles.**
+  `${roles}` in a row predicate was filled from the token's narrowed role list, so a predicate such
+  as `'embargoed' NOT IN (${roles})` hid every row from the owner and showed every row to a token
+  restricted to `{reader}`, on REST and MCP `run_sql`, the data edge and any other path a token
+  reaches. A token still narrows the grants it carries, never the identity a policy sees: every
+  identity token (`${roles}`, `${groups}`, `${user}`, `${tenant}`, `${tenantId}`) is now filled from
+  the owner's own identity, also after a session resolves its grants again on a policy-version
+  move. A narrowed set's session context digest and policy snapshot key include the owner's role
+  and group lists, so two tokens whose owners differ never share a cached verdict or snapshot.
 
 ## 0.15.2
 
