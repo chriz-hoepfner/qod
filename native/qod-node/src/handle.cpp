@@ -91,7 +91,7 @@ Handle VerifyHandle(const std::string &text, const std::string &node_key, const 
 			    p.Get("column", JsonValue::Kind::STRING).string, p.Get("action", JsonValue::Kind::STRING).string,
 			    p.Get("sql", JsonValue::Kind::STRING).string};
 			if (policy.id.empty() || BlankPolicyScope(policy.catalog) || BlankPolicyScope(policy.schema) ||
-			    BlankPolicyScope(policy.table) || policy.column.empty() || policy.sql.size() > 4096 ||
+			    BlankPolicyScope(policy.table) || BlankPolicyScope(policy.column) || policy.sql.size() > 4096 ||
 			    (policy.action != "deny" && policy.action != "mask") ||
 			    (policy.action == "mask" && policy.sql.empty()) || (policy.action == "deny" && !policy.sql.empty())) {
 				throw std::invalid_argument("invalid column policy");

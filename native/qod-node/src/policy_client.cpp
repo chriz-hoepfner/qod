@@ -81,7 +81,7 @@ PolicySnapshot PolicyClient::Fetch(const Handle &handle, const std::string &text
 				                    p.Get("column", JsonValue::Kind::STRING).string,
 				                    p.Get("action", JsonValue::Kind::STRING).string,
 				                    row.sql};
-				if (column.column.empty() || column.sql.size() > 4096 ||
+				if (BlankPolicyScope(column.column) || column.sql.size() > 4096 ||
 				    (column.action != "mask" && column.action != "deny") ||
 				    (column.action == "mask" && column.sql.empty()) ||
 				    (column.action == "deny" && !column.sql.empty()))

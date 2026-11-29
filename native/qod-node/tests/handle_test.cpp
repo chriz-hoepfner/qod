@@ -175,9 +175,10 @@ void BlankPolicyScopes() {
 		return "[{\"id\":\"r1\",\"catalog\":\"" + catalog + "\",\"schema\":\"" + schema + "\",\"table\":\"" +
 		       table + "\",\"sql\":\"owner = 'alice'\"}]";
 	};
-	auto column = [](const std::string &catalog, const std::string &schema, const std::string &table) {
+	auto column = [](const std::string &catalog, const std::string &schema, const std::string &table,
+	                 const std::string &name = "c") {
 		return "[{\"id\":\"c1\",\"catalog\":\"" + catalog + "\",\"schema\":\"" + schema + "\",\"table\":\"" +
-		       table + "\",\"column\":\"c\",\"action\":\"deny\",\"sql\":\"\"}]";
+		       table + "\",\"column\":\"" + name + "\",\"action\":\"deny\",\"sql\":\"\"}]";
 	};
 	Expect(qod::VerifyHandle(with("rowPolicies", row("*", "main", "t")), kKey, kNode, kNow).row_policies.size() == 1,
 	       "row policy with a scope");
@@ -195,6 +196,9 @@ void BlankPolicyScopes() {
 			    [&] { qod::VerifyHandle(with("columnPolicies", column(catalog, schema, table)), kKey, kNode, kNow); },
 			    "invalid column policy", "blank column policy scope");
 		}
+		ExpectRefused(
+		    [&] { qod::VerifyHandle(with("columnPolicies", column("db", "main", "t", blank)), kKey, kNode, kNow); },
+		    "invalid column policy", "blank column policy column");
 	}
 }
 
