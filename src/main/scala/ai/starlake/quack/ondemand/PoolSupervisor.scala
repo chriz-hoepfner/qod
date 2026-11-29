@@ -5053,25 +5053,13 @@ final class PoolSupervisor(
   def tenantForColumnPolicy(id: String): Option[String] =
     store.getColumnPolicy(id).flatMap(p => rbacResolver.role(p.roleId).map(_.tenantId))
 
-  /** A policy's catalog, schema or table left blank matches no table (`PolicyCoverage.covers`
-    * compares names; only "*" is a wildcard), so the policy would be stored and never apply: a mask
-    * or row filter its author believes in force. Refused at create and during manifest validation
-    * before persistence.
+  /** A policy's catalog, schema or table left blank (after trim) matches no table
+    * (`PolicyCoverage.covers` compares names; only "*" is a wildcard), so the policy would be
+    * stored and never apply: a mask or row filter its author believes in force. Column policies are
+    * judged by `ColumnPolicyDefinition` and row policies by `RowPolicyDefinition`, each shared by
+    * the interactive create and by the manifest validation of both imports (the full one and the
+    * RBAC-only one), which refuses before anything is written.
     */
-  private def blankPolicyScopeError(
-      catalogName: String,
-      schemaName: String,
-      tableName: String
-  ): Option[SupervisorError] =
-    val blank =
-      List("catalogName" -> catalogName, "schemaName" -> schemaName, "tableName" -> tableName)
-        .collect { case (field, v) if v.trim.isEmpty => field }
-    Option.when(blank.nonEmpty)(
-      SupervisorError.InvalidArgument(
-        s"${blank.mkString(", ")} must not be blank: a blank name matches no table (use '*' to match every one)"
-      )
-    )
-
   def createColumnPolicy(
       roleId: String,
       catalogName: String,
@@ -5185,26 +5173,27 @@ final class PoolSupervisor(
       predicateSql: String
   ): IO[Either[SupervisorError, state.RoleRowPolicy]] = IO.blocking {
     withCacheRecovery("createRowPolicy") {
-      builtinRoleError(roleId).orElse(
-        blankPolicyScopeError(catalogName, schemaName, tableName)
-      ) match
-        case Some(err) => Left(err)
-        case None      =>
-          ai.starlake.quack.edge.rls.RowPredicateValidator.validate(predicateSql) match
-            case ai.starlake.quack.edge.rls.RowPredicateValidator.Invalid(reason) =>
-              Left(SupervisorError.InvalidArgument(s"invalid predicateSql: $reason"))
-            case ai.starlake.quack.edge.rls.RowPredicateValidator.Valid(canon) =>
-              val p = state.RoleRowPolicy(
-                id = newId("rp"),
-                roleId = roleId,
-                catalogName = catalogName,
-                schemaName = schemaName,
-                tableName = tableName,
-                predicateSql = canon
-              )
-              val persisted = store.insertRowPolicy(p)
-              invalidateEffectiveCache()
-              Right(persisted)
+      builtinRoleError(roleId)
+        .toLeft(())
+        .flatMap { _ =>
+          ai.starlake.quack.edge.rls.RowPolicyDefinition
+            .validate(catalogName, schemaName, tableName, predicateSql)
+            .left
+            .map(SupervisorError.InvalidArgument.apply)
+        }
+        .map { canon =>
+          val p = state.RoleRowPolicy(
+            id = newId("rp"),
+            roleId = roleId,
+            catalogName = catalogName,
+            schemaName = schemaName,
+            tableName = tableName,
+            predicateSql = canon
+          )
+          val persisted = store.insertRowPolicy(p)
+          invalidateEffectiveCache()
+          persisted
+        }
     }
   }
 

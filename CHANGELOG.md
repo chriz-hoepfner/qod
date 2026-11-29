@@ -14,6 +14,19 @@
 
 ### Fixed
 
+- **A manifest import can no longer store a row policy that filters nothing.** The interactive
+  create refused a row policy whose catalog, schema or table is blank, but the full manifest import
+  and the RBAC-only import checked only the predicate and stored the scope as written. A
+  whitespace-only name passed the transport's check, matched no scan, and left the table it was
+  meant to filter unfiltered for the role's users. Both imports now validate a row policy with the
+  create's own rule (scope not blank after trim, predicate valid) before anything is written, so a
+  refused import leaves every stored policy in place, and store the canonical predicate, as the
+  create does. The manager no longer sends a row or column policy whose catalog, schema or table
+  (or a column policy's column) is blank after trim to a node: a principal holding one has every
+  statement refused, as for an empty name, never an unfiltered read. Boot prints one stderr `WARN:`
+  line per stored row or column policy whose catalog, schema or table is blank after trim
+  (`BlankPolicyScopeReport`), naming tenant, role and policy id: delete each and create it again.
+
 - **A table's snapshot list holds all of its commits** (#313). `GET
   /api/catalog/tenant/<t>/database/<db>/snapshots?table=<schema>.<table>` left out every snapshot
   of an inlined write (`inlined_insert`, `inlined_delete`, which DuckDB 2.0 uses for small writes)

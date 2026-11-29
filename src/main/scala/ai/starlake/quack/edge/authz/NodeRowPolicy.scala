@@ -56,8 +56,14 @@ object NodeRowPolicy:
   given Decoder[NodeRowPolicy] =
     Decoder.forProduct5("id", "catalog", "schema", "table", "sql")(NodeRowPolicy.apply)
 
+  /** A blank scope (empty or whitespace only) matches no scan, so a policy holding one would leave
+    * its table unfiltered: such a policy is invalid, and a snapshot holding it fails to build,
+    * which refuses every statement of the principal (the prelude is never sent) rather than reading
+    * the table unfiltered.
+    */
   def valid(p: NodeRowPolicy): Boolean =
-    List(p.id, p.catalog, p.schema, p.table, p.sql).forall(_.nonEmpty) &&
+    List(p.id, p.sql).forall(_.nonEmpty) &&
+      List(p.catalog, p.schema, p.table).forall(_.trim.nonEmpty) &&
       p.sql.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 65536
 
   def of(principal: NodePrincipal): List[NodeRowPolicy] =

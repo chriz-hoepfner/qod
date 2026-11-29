@@ -155,11 +155,15 @@ object ManifestImporter extends LazyLogging:
     }
 
     m.roles.foreach { r =>
+      // The create's definition contract (scope and predicate), shared by the full import and the
+      // RBAC-only import: a blank scope matches no table and would leave it unfiltered.
       r.rowPolicies.foreach { p =>
-        ai.starlake.quack.edge.rls.RowPredicateValidator.validate(p.predicateSql) match
-          case ai.starlake.quack.edge.rls.RowPredicateValidator.Invalid(reason) =>
+        ai.starlake.quack.edge.rls.RowPolicyDefinition
+          .validate(p.catalog, p.schema, p.table, p.predicateSql)
+          .left
+          .foreach(reason =>
             errs += s"role '${r.name}': invalid row policy on ${p.catalog}.${p.schema}.${p.table}: $reason"
-          case _ => ()
+          )
       }
       if !knownTenants.contains(r.tenant) then
         errs += s"role '${r.name}': tenant '${r.tenant}' not in YAML or DB"
@@ -1036,7 +1040,15 @@ object ManifestImporter extends LazyLogging:
                     catalogName = mrp.catalog,
                     schemaName = mrp.schema,
                     tableName = mrp.table,
-                    predicateSql = mrp.predicateSql
+                    predicateSql = ai.starlake.quack.edge.rls.RowPolicyDefinition
+                      .validate(mrp.catalog, mrp.schema, mrp.table, mrp.predicateSql)
+                      .fold(
+                        _ =>
+                          throw new IllegalStateException(
+                            "row policy changed after manifest validation"
+                          ),
+                        identity
+                      )
                   )
                 )
               }

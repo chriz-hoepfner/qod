@@ -2,7 +2,7 @@ package ai.starlake.quack.edge.authz
 
 import ai.starlake.quack.model.PoolKey
 import ai.starlake.quack.ondemand.rbac.EffectiveSet
-import ai.starlake.quack.ondemand.state.{RbacUser, RoleColumnPolicy}
+import ai.starlake.quack.ondemand.state.{RbacUser, RoleColumnPolicy, RoleRowPolicy}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -105,4 +105,49 @@ class NodePolicySnapshotsSpec extends AnyFlatSpec with Matchers:
       .left
       .toOption
       .get should include("byte budget")
+  }
+
+  it should "refuse to build a snapshot holding a policy whose scope is blank after trim" in {
+    // A whitespace-only catalog, schema or table matches no scan: carried to the node it would
+    // leave the table unfiltered (or the column raw). Failing the snapshot fails the prelude, so
+    // every statement of the principal is refused instead.
+    val row = NodeRowPolicy("rp", "*", "main", "docs", "owner = 'a'")
+    List(row.copy(catalog = " "), row.copy(schema = "  "), row.copy(table = "\t")).foreach { bad =>
+      NodeRowPolicy.valid(bad) shouldBe false
+      intercept[IllegalArgumentException](NodePolicySnapshot(List(bad), Nil))
+    }
+    NodeRowPolicy.valid(row) shouldBe true
+    val col = NodeColumnPolicy("m", "memory", "main", "docs", "secret", "deny", "")
+    List(
+      col.copy(catalog = " "),
+      col.copy(schema = "  "),
+      col.copy(table = "\t"),
+      col.copy(column = " ")
+    ).foreach { bad =>
+      NodeColumnPolicy.valid(bad) shouldBe false
+      intercept[IllegalArgumentException](NodePolicySnapshot(Nil, List(bad)))
+    }
+    NodeColumnPolicy.valid(col) shouldBe true
+  }
+
+  it should "refuse the principal of a stored row policy with a whitespace scope" in {
+    val stored = RoleRowPolicy("rp", "r", "*", "   ", "docs", "owner = ${user}")
+    val p      = NodePrincipal.of(
+      Some(
+        EffectiveSet(
+          RbacUser("u", Some("acme"), "alice", "user"),
+          Nil,
+          Nil,
+          Nil,
+          Nil,
+          rowPolicies = List(stored)
+        )
+      ),
+      PoolKey("acme", "db", "bi"),
+      DecidePurpose.Live
+    )
+    intercept[IllegalArgumentException](
+      new NodePolicySnapshots().of(p, NodeHandles.contextDigest(p.context), 1L, true, true)
+    )
+    intercept[IllegalArgumentException](mint(p, Nil, NodeRowPolicy.of(p)))
   }
