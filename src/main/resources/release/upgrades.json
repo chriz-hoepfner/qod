@@ -197,6 +197,15 @@
           "text": "Restart every node: one started before this release still runs a column mask while the session has changed a setting, filters nothing for a row policy scoped to a table macro, and allows a rename, drop or retype of a table or column a policy names."
         }
       ]
+    },
+    {
+      "version": "0.15.4",
+      "changesets": [],
+      "min_from_version": "0.10.0",
+      "rollback_without_restore": true,
+      "rollback_blocked_by": [],
+      "notes": "https://github.com/starlake-ai/quack-on-demand/blob/v0.15.4/CHANGELOG.md",
+      "steps": []
     }
   ]
 }
