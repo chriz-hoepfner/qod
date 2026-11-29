@@ -1030,9 +1030,9 @@ command `FORCE_AFTER=90`. After a Ctrl-C teardown, `_run_supervised` waits `FORC
 (`config.force_after_seconds`) for the manager to exit before killing it, as `perform_stop` returns once
 the ports close while the JVM is still deleting the run folder.
 
-### Edge config + catalog ([quack.edge.config](src/main/scala/ai/starlake/query/edge/config/), [quack.edge.catalog](src/main/scala/ai/starlake/query/edge/catalog/))
+### Edge config ([query.edge.config](src/main/scala/ai/starlake/query/edge/config/))
 
-The auth/ACL/session config types and the DuckLake catalog resolver live under [quack.edge.config](src/main/scala/ai/starlake/query/edge/config/) and [quack.edge.catalog](src/main/scala/ai/starlake/query/edge/catalog/). The pureconfig `ProductHint`s in [Main.scala](src/main/scala/ai/starlake/query/Main.scala) override the `derives ConfigReader` defaults to use camelCase (matching `application.conf`) instead of pureconfig's kebab-case.
+The auth/ACL/session config types live under [query.edge.config](src/main/scala/ai/starlake/query/edge/config/). The pureconfig `ProductHint`s in [Main.scala](src/main/scala/ai/starlake/query/Main.scala) override the `derives ConfigReader` defaults to use camelCase (matching `application.conf`) instead of pureconfig's kebab-case.
 
 ### Grant matching (the node decider)
 
