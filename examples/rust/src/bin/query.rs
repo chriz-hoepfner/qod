@@ -1,4 +1,4 @@
-//! Run a single SQL statement against the Query-on-Demand FlightSQL edge and
+//! Run a single SQL statement against the Quack-on-Demand FlightSQL edge and
 //! print the Arrow result.
 //!
 //! Run:  cargo run --bin query

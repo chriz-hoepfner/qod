@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-FlightSQL load tester for query-on-demand.
+FlightSQL load tester for quack-on-demand.
 
 Spawns N worker threads. Each opens its own ADBC connection (one handshake
 against the edge, then reuses the bound session) and issues `iterations`
@@ -284,7 +284,7 @@ WORKLOADS = {
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="FlightSQL load tester for query-on-demand",
+        description="FlightSQL load tester for quack-on-demand",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     p.add_argument("--url",

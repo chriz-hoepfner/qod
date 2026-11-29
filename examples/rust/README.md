@@ -1,6 +1,6 @@
 # Rust FlightSQL example
 
-A minimal Rust client that runs SQL against the Query-on-Demand FlightSQL edge
+A minimal Rust client that runs SQL against the Quack-on-Demand FlightSQL edge
 and prints the Arrow result.
 
 Rust has [`arrow-flight`](https://crates.io/crates/arrow-flight)'s

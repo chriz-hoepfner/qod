@@ -189,13 +189,8 @@
       "min_from_version": "0.10.0",
       "rollback_without_restore": true,
       "rollback_blocked_by": [],
-      "notes": "https://github.com/starlake-ai/qod/blob/v0.15.3/CHANGELOG.md",
-      "steps": [
-        { "when": "before", "boot_refuses_until_done": true, "text": "Quack on Demand is now Query on Demand. In your own configuration file or -D system properties, rename the blocks quack-on-demand, quack-flightsql and quack-data-edge to query-on-demand, query-flightsql and query-data-edge: a manager refuses a configuration naming a former block. The QOD_* and PROXY_* environment variables keep their names." },
-        { "when": "before", "boot_refuses_until_done": false, "text": "Pull the images under their new names, starlakeai/query-on-demand and starlakeai/query-on-demand-node, and the jar as query-on-demand-assembly-<version>.jar. The deprecated starlakeai/quack-on-demand-worker alias keeps its name." },
-        { "when": "before", "boot_refuses_until_done": false, "text": "Helm: the chart is now oci://ghcr.io/starlake-ai/charts/query-on-demand. To upgrade a release installed from the quack-on-demand chart in place, set nameOverride: quack-on-demand: the chart name is part of the Deployment's selector, which Kubernetes cannot change. Node pods keep their managed-by=quack-on-demand label, so the manager finds the running ones." },
-        { "when": "before", "boot_refuses_until_done": false, "text": "CloudWatch metrics (metrics.sink=aws) now default to the namespace query-on-demand: set QOD_METRICS_AWS_NAMESPACE=quack-on-demand to keep the former series." }
-      ]
+      "notes": "https://github.com/starlake-ai/quack-on-demand/blob/v0.15.3/CHANGELOG.md",
+      "steps": []
     }
   ]
 }

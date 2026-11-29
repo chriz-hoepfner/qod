@@ -1,4 +1,4 @@
-"""Resolve and launch the query-on-demand manager jar (used by `qod start --demo`).
+"""Resolve and launch the quack-on-demand manager jar (used by `qod start --demo`).
 
 The jar is not bundled in the wheel: it is fetched from the GitHub release
 matching the CLI version (they release in lockstep), verified against the
@@ -19,7 +19,7 @@ from pathlib import Path
 
 import httpx
 
-GITHUB_REPO = "starlake-ai/qod"
+GITHUB_REPO = "starlake-ai/quack-on-demand"
 
 # Without this flag Arrow auto-picks the netty allocator, which crashes against
 # the newer Netty bundled in the assembly (NoSuchFieldError: chunkSize).
@@ -37,14 +37,8 @@ _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _JAVA_VERSION_RE = re.compile(r'version "(\d+)(?:\.(\d+))?')
 
 
-# The first release published as query-on-demand; earlier releases ship the jar under the
-# product's former name, quack-on-demand.
-RENAMED_IN_VERSION = "0.15.3"
-
-
 def jar_name(version: str) -> str:
-    prefix = "quack" if version_lt(version, RENAMED_IN_VERSION) else "query"
-    return f"{prefix}-on-demand-assembly-{version}.jar"
+    return f"quack-on-demand-assembly-{version}.jar"
 
 
 def jar_url(version: str) -> str:
@@ -67,7 +61,7 @@ def version_lt(a: str, b: str) -> bool:
 
 # Matches only a fully-downloaded, version-addressed jar: `.jar.partial` files
 # (an interrupted download) must never be offered as a runnable fallback.
-_CACHED_JAR_RE = re.compile(r"^(?:query|quack)-on-demand-assembly-(\d+(?:\.\d+)*)\.jar$")
+_CACHED_JAR_RE = re.compile(r"^quack-on-demand-assembly-(\d+(?:\.\d+)*)\.jar$")
 
 
 def jar_cache_dir(cache_dir: Path | None = None) -> Path:

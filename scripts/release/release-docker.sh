@@ -16,7 +16,7 @@
 # Version resolution (first hit wins):
 #   RELEASE_VERSION env  ->  first CLI arg  ->  latest v* git tag
 #
-# Optional env: REGISTRY_IMAGE (default starlakeai/query-on-demand),
+# Optional env: REGISTRY_IMAGE (default starlakeai/quack-on-demand),
 #               DOCKERHUB_USERNAME + DOCKER_PASSWORD (else uses your docker login).
 #
 # Usage:

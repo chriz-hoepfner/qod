@@ -1,8 +1,8 @@
 name: quack-node-snapshot
 
 # Build + publish the Quack node image to Docker Hub:
-#   starlakeai/query-on-demand-node:<version>      from version.sbt
-#   starlakeai/query-on-demand-node:latest-snapshot
+#   starlakeai/quack-on-demand-node:<version>      from version.sbt
+#   starlakeai/quack-on-demand-node:latest-snapshot
 #
 # The node image is the data-plane pod the manager spawns via
 # KubernetesQuackBackend (qod-node on the release libduckdb + the project's
@@ -45,7 +45,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  REGISTRY_IMAGE: starlakeai/query-on-demand-node
+  REGISTRY_IMAGE: starlakeai/quack-on-demand-node
 
 jobs:
 
@@ -123,10 +123,10 @@ jobs:
           labels: |
             org.opencontainers.image.vendor=starlakeai
             org.opencontainers.image.licenses=Apache-2.0
-            org.opencontainers.image.title=query-on-demand-node
-            org.opencontainers.image.description=DuckDB Quack server pod image used by query-on-demand's KubernetesQuackBackend.
-            org.opencontainers.image.url=https://github.com/starlake-ai/qod
-            org.opencontainers.image.source=https://github.com/starlake-ai/qod
+            org.opencontainers.image.title=quack-on-demand-node
+            org.opencontainers.image.description=DuckDB Quack server pod image used by quack-on-demand's KubernetesQuackBackend.
+            org.opencontainers.image.url=https://github.com/starlake-ai/quack-on-demand
+            org.opencontainers.image.source=https://github.com/starlake-ai/quack-on-demand
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ needs.version.outputs.version }}
 

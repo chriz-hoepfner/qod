@@ -55,7 +55,7 @@ RUN --mount=type=cache,sharing=locked,target=/root/.sbt \
 set -eu
 cd /src/ui && npm ci
 cd /src && sbt -no-colors assembly
-cp distrib/query-on-demand-assembly-*.jar /query-on-demand.jar
+cp distrib/quack-on-demand-assembly-*.jar /quack-on-demand.jar
 
 # Strip the DuckDB JNI natives this image never loads from the assembly jar
 # (saves ~170MB): the jar bundles one per platform so it can run anywhere
@@ -70,12 +70,12 @@ case "${TARGETARCH:-amd64}" in
   arm64) keep=libduckdb_java.so_linux_arm64 ;;
   *)     echo "Unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;;
 esac
-unzip -Z1 /query-on-demand.jar | grep -qx "$keep" \
+unzip -Z1 /quack-on-demand.jar | grep -qx "$keep" \
   || { echo "the DuckDB JDBC in the jar has no $keep" >&2; exit 1; }
-drop="$(unzip -Z1 /query-on-demand.jar | grep '^libduckdb_java\.so_' | grep -vx "$keep" || true)"
+drop="$(unzip -Z1 /quack-on-demand.jar | grep '^libduckdb_java\.so_' | grep -vx "$keep" || true)"
 if [ -n "$drop" ]; then
   # shellcheck disable=SC2086  # one entry name per word
-  zip -dq /query-on-demand.jar $drop
+  zip -dq /quack-on-demand.jar $drop
 fi
 rm -rf /var/lib/apt/lists/*
 EOF
@@ -200,7 +200,7 @@ WORKDIR /app
 # every file into a new layer (~213MB doubled the assembly jar); --chown is
 # applied as the file is staged, so no extra layer is produced. Same for
 # --chmod on the scripts.
-COPY --from=build --chown=quack:quack /query-on-demand.jar           /app/query-on-demand.jar
+COPY --from=build --chown=quack:quack /quack-on-demand.jar           /app/quack-on-demand.jar
 COPY --chown=quack:quack --chmod=0755 scripts/spawn-quack-node.sh    /app/scripts/spawn-quack-node.sh
 COPY --chown=quack:quack --chmod=0755 scripts/_load-common.sh        /app/scripts/_load-common.sh
 COPY --chown=quack:quack --chmod=0755 scripts/load-tpch-dbgen.sh     /app/scripts/load-tpch-dbgen.sh
@@ -248,7 +248,7 @@ EXPOSE 20900 20901 31338 9494 21900-22500
 ENV QOD_ON_DEMAND_HOST=0.0.0.0 \
     PROXY_HOST=0.0.0.0 \
     QOD_DUCKLAKE_DATA_PATH=/app/ducklake/tpch \
-    QOD_STATE_PATH=/app/state/query-on-demand-state.json \
+    QOD_STATE_PATH=/app/state/quack-on-demand-state.json \
     PROXY_TLS_CERT_CHAIN=/app/certs/server-cert.pem \
     PROXY_TLS_PRIVATE_KEY=/app/certs/server-key.pem \
     QOD_NODE_BIN=/opt/qod-node/bin/qod-node \

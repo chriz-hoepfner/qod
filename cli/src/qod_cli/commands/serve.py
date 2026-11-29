@@ -1,7 +1,7 @@
 """`qod serve <target>`: one command from your own data to a queryable gateway.
 
 Boots a manager on a PERSISTENT embedded Postgres (QOD_PG_EMBEDDED, see
-ai.starlake.query.boot.EmbeddedControlPlane) so there is no external prerequisite,
+ai.starlake.quack.boot.EmbeddedControlPlane) so there is no external prerequisite,
 then provisions a tenant, database, and pool around whatever the target points at
 and prints the client connection strings.
 

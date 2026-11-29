@@ -1,6 +1,6 @@
 # TypeScript FlightSQL example
 
-A minimal TypeScript client that runs a SQL query against the Query-on-Demand
+A minimal TypeScript client that runs a SQL query against the Quack-on-Demand
 FlightSQL edge and prints the Arrow result.
 
 Node has no first-party Flight SQL driver, so this talks to the edge over raw

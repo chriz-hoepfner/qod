@@ -42,9 +42,9 @@ dev_stack() {
   say "run-docker-compose.sh with QOD_VERSION=$mode, DEMO=minimal, TPC-H SF1"
   NUKE=1 DEMO=minimal LOAD_TPCH=1 LOAD_TPCDS=0 LOAD_SSB=0 QOD_VERSION="$mode" \
     ./scripts/docker/run-docker-compose.sh < /dev/null
-  local image; image="$(docker inspect query-on-demand --format '{{.Config.Image}}')"
+  local image; image="$(docker inspect quack-on-demand --format '{{.Config.Image}}')"
   say "the manager runs $image"
-  [[ "$(docker inspect query-on-demand --format '{{.Config.Entrypoint}}')" == *qod-entrypoint* ]] ||
+  [[ "$(docker inspect quack-on-demand --format '{{.Config.Entrypoint}}')" == *qod-entrypoint* ]] ||
     die "the manager's image has no qod-entrypoint: not the one image"
   "${COMPOSE[@]}" exec -T quack sh -c 'pgrep -f "qod-node --port" >/dev/null' ||
     die "no qod-node runs inside the manager's container"
@@ -95,12 +95,12 @@ size_gate() {
 # ---------------------------------------------------------------------------------------------
 heap_oom() {
   local case="$1" name="qod-oom-$1" image net admin_pw pg_pw pg_user opts=()
-  image="$(docker inspect query-on-demand --format '{{.Config.Image}}')" || die "start the dev stack first (dev-stack)"
-  net="$(docker inspect query-on-demand --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}')"
+  image="$(docker inspect quack-on-demand --format '{{.Config.Image}}')" || die "start the dev stack first (dev-stack)"
+  net="$(docker inspect quack-on-demand --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}')"
   pg_pw="$(env_value PG_PASSWORD)"; pg_pw="${pg_pw:-azizam}"
   pg_user="$(env_value PG_USER)"; pg_user="${pg_user:-postgres}"
   admin_pw="oom-$(openssl rand -hex 8)"
-  docker exec query-on-demand-postgres psql -q -U "$pg_user" -d postgres -c "DROP DATABASE IF EXISTS qodoom_$case WITH (FORCE)" -c "CREATE DATABASE qodoom_$case" >/dev/null
+  docker exec quack-on-demand-postgres psql -q -U "$pg_user" -d postgres -c "DROP DATABASE IF EXISTS qodoom_$case WITH (FORCE)" -c "CREATE DATABASE qodoom_$case" >/dev/null
   if [[ "$case" == set ]]; then opts=(-e JAVA_OPTS=-Xmx384m --memory 4g)
   else opts=(--memory 1536m); fi
   docker rm -f "$name" >/dev/null 2>&1 || true
@@ -110,7 +110,7 @@ heap_oom() {
     -e QOD_QUACK_ENABLED=false -e PROXY_PORT=31990 \
     "${opts[@]}" "$image" >/dev/null
   wait_ready http://127.0.0.1:20990/ready 180 || { docker logs --tail 30 "$name"; die "the $case manager never became ready"; }
-  local heap; heap="$(docker exec "$name" sh -c 'tr "\0" " " < /proc/$(pgrep -f query-on-demand.jar | head -1)/cmdline' | grep -o -E -- '-Xmx[^ ]+|-XX:\+ExitOnOutOfMemoryError' | xargs)"
+  local heap; heap="$(docker exec "$name" sh -c 'tr "\0" " " < /proc/$(pgrep -f quack-on-demand.jar | head -1)/cmdline' | grep -o -E -- '-Xmx[^ ]+|-XX:\+ExitOnOutOfMemoryError' | xargs)"
   say "heap-oom $case: manager up with ${heap:-no flags}; flooding it"
   ADMIN_PASSWORD="$admin_pw" "$PYTHON" - <<'PY' || true
 import json, os, threading, urllib.request
@@ -137,22 +137,22 @@ PY
   (( restarts >= 1 )) || { docker rm -f "$name" >/dev/null; die "heap-oom $case: the container was not restarted"; }
   wait_ready http://127.0.0.1:20990/ready 180 || { docker rm -f "$name" >/dev/null; die "heap-oom $case: not ready again after its restart"; }
   docker rm -f "$name" >/dev/null
-  docker exec query-on-demand-postgres psql -q -U "$pg_user" -d postgres -c "DROP DATABASE IF EXISTS qodoom_$case WITH (FORCE)" >/dev/null || true
+  docker exec quack-on-demand-postgres psql -q -U "$pg_user" -d postgres -c "DROP DATABASE IF EXISTS qodoom_$case WITH (FORCE)" >/dev/null || true
   say "heap-oom $case: exited on OutOfMemoryError, restarted ($restarts), ready again"
   summary "- heap OOM with JAVA_OPTS $case: the JVM exited on OutOfMemoryError and the restart policy brought it back"
 }
 
 # ---------------------------------------------------------------------------------------------
 fleet() {
-  local tag; tag="$(docker inspect query-on-demand --format '{{.Config.Image}}')"; tag="${tag##*:}"
+  local tag; tag="$(docker inspect quack-on-demand --format '{{.Config.Image}}')"; tag="${tag##*:}"
   grep -q '^FLEET_JOIN_TOKEN=' .env || echo "FLEET_JOIN_TOKEN=$(openssl rand -hex 24)" >> .env
   say "fleet overlay on QOD_VERSION=$tag"
   # Waits on these three by name: `--wait` on everything fails once seaweedfs-init, a one-shot, has exited.
   QOD_VERSION="$tag" "${COMPOSE[@]}" -f deploy/docker/docker-compose.fleet.yml --profile seaweedfs \
     up -d --wait --no-build quack fleet-worker-1 fleet-worker-2
   local mgr_img w img
-  mgr_img="$(docker inspect query-on-demand --format '{{.Image}}')"
-  for w in query-on-demand-fleet-worker-1 query-on-demand-fleet-worker-2; do
+  mgr_img="$(docker inspect quack-on-demand --format '{{.Image}}')"
+  for w in quack-on-demand-fleet-worker-1 quack-on-demand-fleet-worker-2; do
     img="$(docker inspect "$w" --format '{{.Image}}')"
     [[ "$img" == "$mgr_img" ]] || die "$w runs image $img, not the manager's $mgr_img"
     [[ "$(docker inspect "$w" --format '{{json .Config.Cmd}}')" == '["worker"]' ]] || die "$w does not run the worker role"

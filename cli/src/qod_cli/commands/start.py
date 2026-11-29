@@ -227,7 +227,7 @@ def start(
     starflow_url: str = _starflow.STARFLOW_URL,
     starflow_env_file: Path = _starflow.STARFLOW_ENV_FILE,
 ):
-    """Run a query-on-demand manager against your Postgres (scripts/run-jar.sh
+    """Run a quack-on-demand manager against your Postgres (scripts/run-jar.sh
     without the checkout). Postgres is assumed reachable (QOD_PG_* env vars);
     supports run-jar's LOAD_TPCH/LOAD_TPCDS/LOAD_SSB/LOAD_TPC, DEMO, NUKE,
     JAVA_OPTS, JAVA_BIN, JAR_CACHE_DIR, DUCKDB_VERSION, and DUCKDB_CACHE_DIR.

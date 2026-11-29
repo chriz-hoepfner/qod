@@ -1,6 +1,6 @@
-# qod - the query-on-demand CLI
+# qod - the quack-on-demand CLI
 
-`qod` is a Python command-line client for query-on-demand. It wraps the
+`qod` is a Python command-line client for quack-on-demand. It wraps the
 manager's admin REST surface (tenants, databases, pools, nodes, RBAC, catalog
 browsing, federation, audit, usage) and the FlightSQL query plane (`qod sql`,
 one-shot or interactive REPL) behind one noun-verb command tree.
@@ -401,7 +401,7 @@ design (e.g., OIDC redirect targets). Add them to the `EXCLUSIONS` set in
 `cli/tests/resources/openapi.yaml`, regenerated via:
 
 ```bash
-sbt "runMain ai.starlake.query.docs.GenOpenApi cli/tests/resources/openapi.yaml <version>"
+sbt "runMain ai.starlake.quack.docs.GenOpenApi cli/tests/resources/openapi.yaml <version>"
 ```
 
 A Scala test (`OpenApiFreshnessSpec`) ensures this file stays in sync with the

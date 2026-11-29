@@ -1,4 +1,4 @@
-"""qod-node, the process every quack node runs (native/qod-node in the query-on-demand repo).
+"""qod-node, the process every quack node runs (native/qod-node in the quack-on-demand repo).
 
 `qod fleet join` runs its node through the bundled spawn script, which starts qod-node. This package
 bundles qod-node for Linux and macOS (x86_64, aarch64) beside that script: the binaries the manager

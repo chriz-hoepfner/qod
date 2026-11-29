@@ -17,7 +17,7 @@
 # The DuckDB CLI only serves the build: it pre-installs the node's extensions. The image ships
 # libduckdb and qod-node, no CLI.
 #
-# Build: docker build -t starlakeai/query-on-demand-node:local -f deploy/docker/quack-node/Dockerfile .
+# Build: docker build -t starlakeai/quack-on-demand-node:local -f deploy/docker/quack-node/Dockerfile .
 
 FROM debian:bookworm-slim AS duckdb
 

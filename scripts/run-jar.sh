@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
-# Run the query-on-demand manager from the assembly uber-jar.
+# Run the quack-on-demand manager from the assembly uber-jar.
 #
 # One knob, QOD_VERSION, picks where the jar comes from:
 #   unset / latest    - download the latest GitHub release asset
-#                       (github.com/starlake-ai/qod/releases),
+#                       (github.com/starlake-ai/quack-on-demand/releases),
 #                       cache it under $JAR_CACHE_DIR, run `java -jar`.
 #   <version>         - download that exact release (e.g. QOD_VERSION=0.3.2).
 #   latest-snapshot   - download the rolling `snapshot` pre-release
@@ -24,7 +24,7 @@
 # of the catalog DB, optional TPC-H seed via load-tpch-dbgen.sh before
 # the JVM starts.
 #
-# All query-on-demand settings come from QOD_* / PROXY_* env vars
+# All quack-on-demand settings come from QOD_* / PROXY_* env vars
 # (see guides/RUNNING.md Path 1 for the full list). Sensible defaults:
 #   - REST + UI on :20900, FlightSQL edge on :31338 (TLS on)
 #   - Postgres expected at $QOD_PG_HOST:5432 (default localhost)
@@ -35,7 +35,7 @@
 #                                 `BUILD` (sbt assembly first), or `LOCAL`
 #                                 (newest distrib/ jar, no rebuild, no GitHub
 #                                 releases lookup)
-#   JAR_CACHE_DIR                 download cache (default ~/.cache/query-on-demand)
+#   JAR_CACHE_DIR                 download cache (default ~/.cache/quack-on-demand)
 #   JAVA_HOME                     uses `java` on PATH if unset
 #   JAVA_OPTS                     extra JVM flags (e.g. -Xmx2g)
 #
@@ -150,9 +150,9 @@ if [[ -z "${QOD_LOG_COLOR:-}" && -t 1 ]]; then
 fi
 
 NUKE="${NUKE:-0}"
-GH_REPO="starlake-ai/qod"
-ASSEMBLY="query-on-demand-assembly"
-JAR_CACHE_DIR="${JAR_CACHE_DIR:-$HOME/.cache/query-on-demand}"
+GH_REPO="starlake-ai/quack-on-demand"
+ASSEMBLY="quack-on-demand-assembly"
+JAR_CACHE_DIR="${JAR_CACHE_DIR:-$HOME/.cache/quack-on-demand}"
 
 # ---- DuckDB CLI + libduckdb self-install ---------------------------------
 # The bare-jar path needs two DuckDB artifacts on the host:
@@ -505,7 +505,7 @@ build_locally() {
   # mode) on WSL. With a non-tty stdin JLine stays "dumb" and never
   # reconfigures the pty -- the same reason CI runs never corrupt the terminal.
   "$SBT_CMD" assembly </dev/null
-  JAR="$(ls -t "$DISTRIB_DIR"/query-on-demand-assembly-*.jar 2>/dev/null | head -n1 || true)"
+  JAR="$(ls -t "$DISTRIB_DIR"/quack-on-demand-assembly-*.jar 2>/dev/null | head -n1 || true)"
   [[ -n "$JAR" ]] || { echo "ERROR: sbt assembly did not produce a jar in $DISTRIB_DIR" >&2; exit 1; }
 }
 
@@ -513,7 +513,7 @@ build_locally() {
 # existing assembly jar if one is sitting in distrib/, saving ~30-45s of
 # sbt assembly. `QOD_VERSION=BUILD` bypasses this and always rebuilds.
 use_local_jar_or_build() {
-  JAR="$(ls -t "$DISTRIB_DIR"/query-on-demand-assembly-*.jar 2>/dev/null | head -n1 || true)"
+  JAR="$(ls -t "$DISTRIB_DIR"/quack-on-demand-assembly-*.jar 2>/dev/null | head -n1 || true)"
   if [[ -n "$JAR" ]]; then
     echo "using existing local jar: $JAR"
     echo "  (QOD_VERSION=BUILD ./scripts/run-jar.sh to force a fresh build)"
@@ -595,14 +595,8 @@ else
     fi
   else
     base_url="https://github.com/${GH_REPO}/releases/download/v${version}"
-    # Releases before 0.15.3 ship the jar under the product's former name, quack-on-demand.
-    release_assembly="$ASSEMBLY"
-    # shellcheck disable=SC2086
-    if [[ "$(printf '%03d%03d%03d' ${version//./ } 2>/dev/null)" < "000015003" ]]; then
-      release_assembly="quack-on-demand-assembly"
-    fi
-    JAR="$JAR_CACHE_DIR/${release_assembly}-${version}.jar"
-    jar_url="$base_url/${release_assembly}-${version}.jar"
+    JAR="$JAR_CACHE_DIR/${ASSEMBLY}-${version}.jar"
+    jar_url="$base_url/${ASSEMBLY}-${version}.jar"
     if jar_is_current "$JAR" "${jar_url}.sha256"; then
       echo "release $version cached (sha256 matches GitHub); skipping download."
     else

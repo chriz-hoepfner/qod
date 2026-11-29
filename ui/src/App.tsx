@@ -9,7 +9,7 @@ import ResetPassword from './pages/ResetPassword';
 const SSO_ERROR_COPY: Record<string, { title: string; detail: string }> = {
   not_provisioned: {
     title: 'Account not provisioned',
-    detail: 'Your identity was verified but no matching user account exists in Query on Demand. Contact your administrator.',
+    detail: 'Your identity was verified but no matching user account exists in Quack on Demand. Contact your administrator.',
   },
   admin_required: {
     title: 'Admin access required',
@@ -48,7 +48,7 @@ function SsoError({ code, onRetry }: { code: string; onRetry: () => void }) {
       <div className="login-card">
         <div className="login-brand">
           <img src="/ui/mark-dark.svg" alt="" className="login-logo" />
-          <h1>Query on Demand</h1>
+          <h1>Quack on Demand</h1>
           <p className="login-sub">Admin console</p>
         </div>
         <div className="login-err">{copy.title}</div>

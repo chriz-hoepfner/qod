@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Stop the query-on-demand manager and its child Quack nodes on Windows.
+  Stop the quack-on-demand manager and its child Quack nodes on Windows.
 
 .DESCRIPTION
   PowerShell mirror of scripts/stop-jar.sh. Locates the manager JVM by its REST

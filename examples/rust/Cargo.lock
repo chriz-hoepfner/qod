@@ -1221,7 +1221,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "query-on-demand-rust-example"
+name = "quack-on-demand-rust-example"
 version = "1.0.0"
 dependencies = [
  "arrow",

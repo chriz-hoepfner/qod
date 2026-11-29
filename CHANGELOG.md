@@ -2,37 +2,6 @@
 
 ## Unreleased
 
-### Upgrading
-
-- **Quack on Demand is now Query on Demand.** The product's name changed; QoD, the `qod` CLI, the
-  `QOD_*` and `PROXY_*` environment variables and everything named after DuckDB's Quack protocol
-  (the native front door on `:9494`, `quack-native`, libquackwire, Quack nodes) keep their names.
-  What moved:
-  - **Configuration blocks**: `quack-on-demand`, `quack-flightsql` and `quack-data-edge` are now
-    `query-on-demand`, `query-flightsql` and `query-data-edge`. A manager refuses to boot on a
-    configuration file or `-D` system property that still names a former block, naming each one
-    and its new name (`BootPreflight.checkRenamedNamespaces`), since it would otherwise be ignored.
-  - **Artifacts**: the jar is `query-on-demand-assembly-<version>.jar`, the images
-    `starlakeai/query-on-demand` and `starlakeai/query-on-demand-node`, the Helm chart
-    `oci://ghcr.io/starlake-ai/charts/query-on-demand`. The deprecated
-    `starlakeai/quack-on-demand-worker` alias keeps its name. `qod start` / `qod serve` and
-    `run-jar.sh` / `run-jar.ps1` still fetch an earlier release's jar under its former name.
-  - **Helm**: to upgrade a release installed from the `quack-on-demand` chart in place, set
-    `nameOverride: quack-on-demand`, as the chart name is part of the Deployment's selector, which
-    Kubernetes cannot change. Node pods keep their `managed-by=quack-on-demand` label (and the
-    `quack-*` labels), so the manager finds the running ones.
-  - **Manifests** export `apiVersion: query-on-demand/v1`; import also takes
-    `quack-on-demand/v1`, so a backup taken by an earlier release restores.
-  - **The agent skill** is `query-on-demand`: `qod skill install` removes a copy it installed under
-    the former name beside the new one. The Claude Code plugin and its marketplace are
-    `query-on-demand` too: remove the `quack-on-demand` plugin and install it under the new name.
-  - **CloudWatch metrics** (`metrics.sink=aws`) default to the namespace `query-on-demand`: set
-    `QOD_METRICS_AWS_NAMESPACE=quack-on-demand` to keep writing the former series.
-  - **Modules**: the Scala packages moved from `ai.starlake.quack` to `ai.starlake.query`, the SPI
-    included (`ai.starlake.query.spi.ManagerModule`, so the service file is
-    `META-INF/services/ai.starlake.query.spi.ManagerModule`): rebuild every manager module.
-  - **The repository** is `github.com/starlake-ai/qod`.
-
 ### Changed
 
 - **A module-provided source's form ends with its editor's Cancel and Save.** The federation form

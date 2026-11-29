@@ -1,9 +1,9 @@
 {
-  "name": "query-on-demand-typescript-example",
+  "name": "quack-on-demand-typescript-example",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "FlightSQL query client for Query-on-Demand, in TypeScript over raw gRPC + Apache Arrow.",
+  "description": "FlightSQL query client for Quack-on-Demand, in TypeScript over raw gRPC + Apache Arrow.",
   "scripts": {
     "query": "tsx src/query.ts",
     "tpch": "tsx src/tpch.ts"

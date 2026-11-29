@@ -10,7 +10,7 @@ build-backend = "hatchling.build"
 [project]
 name = "qod-cli"
 version = "0.15.3.dev0"
-description = "Compatibility alias for the qod package (the query-on-demand CLI)"
+description = "Compatibility alias for the qod package (the quack-on-demand CLI)"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/starlake-ai/qod"
+Homepage = "https://github.com/starlake-ai/quack-on-demand"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/qod_cli_shim"]

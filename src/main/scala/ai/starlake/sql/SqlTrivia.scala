@@ -5,7 +5,7 @@ package ai.starlake.sql
   * the statement's real first token from a keyword-based check.
   *
   * Lives in the shared `ai.starlake.sql` package beside `SqlCommentStripper` so
-  * `ai.starlake.query.route.StatementClassifier` and the gateway's statement splitter reuse the
+  * `ai.starlake.quack.route.StatementClassifier` and the gateway's statement splitter reuse the
   * exact same scanner instead of growing sibling hand-rolled ones that would drift from it.
   */
 object SqlTrivia:

@@ -51,7 +51,7 @@ export default function ResetPassword() {
       <form className="login-card" onSubmit={submit}>
         <div className="login-brand">
           <img src="/ui/mark-dark.svg" alt="" className="login-logo" />
-          <h1>Query on Demand</h1>
+          <h1>Quack on Demand</h1>
           <p className="login-sub">Choose a new password</p>
         </div>
         {err && <div className="login-err">{err}</div>}

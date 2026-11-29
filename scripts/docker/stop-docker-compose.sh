@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tear down the stack started by `run-docker-compose.sh`. The manager
 # JVM registers a shutdown hook that drains in-flight FlightSQL
-# statements (`query-on-demand.drainTimeoutSec`, default 60s) and
+# statements (`quack-on-demand.drainTimeoutSec`, default 60s) and
 # SIGTERMs the child Quack node processes before exiting, so a plain
 # `docker compose down` is graceful by default. `stop_grace_period`
 # on the `quack` service in deploy/docker/docker-compose.yml gives the JVM hook

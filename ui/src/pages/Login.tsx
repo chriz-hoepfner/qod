@@ -168,7 +168,7 @@ export default function Login() {
         <div className="login-card">
           <div className="login-brand">
             <img src="/ui/mark-dark.svg" alt="" className="login-logo" />
-            <h1>Query on Demand</h1>
+            <h1>Quack on Demand</h1>
             <p className="login-sub">Reset your password</p>
           </div>
           {forgotSent ? (
@@ -218,7 +218,7 @@ export default function Login() {
         <form className="login-card" onSubmit={submitChange}>
           <div className="login-brand">
             <img src="/ui/mark-dark.svg" alt="" className="login-logo" />
-            <h1>Query on Demand</h1>
+            <h1>Quack on Demand</h1>
             <p className="login-sub">Password change required</p>
           </div>
           {err && <div className="login-err">{err}</div>}
@@ -261,7 +261,7 @@ export default function Login() {
       <form className="login-card" onSubmit={submit}>
         <div className="login-brand">
           <img src="/ui/mark-dark.svg" alt="" className="login-logo" />
-          <h1>Query on Demand</h1>
+          <h1>Quack on Demand</h1>
           <p className="login-sub">Sign in</p>
         </div>
         {notice && <div className="login-notice">{notice}</div>}

@@ -105,16 +105,16 @@ _SQL_KEYS = ("resourceSql",)
 # only for a JSON true.
 _TENANT_INIT_KEYS = (("tenantDbInitSql", "tenantDbInitTrusted", "tenantDbInitSqlTrusted"),
                      ("tenantPoolInitSql", "tenantPoolInitTrusted", "tenantPoolInitSqlTrusted"))
-# The manager's extension policy (query-on-demand.nodeExtensions, spec decision 17), assignment key
+# The manager's extension policy (quack-on-demand.nodeExtensions, spec decision 17), assignment key
 # -> the variable the spawn script reads. Always all three, from the assignment only.
 _NODE_EXTENSION_ENV = (("allowCommunity", "QOD_NODE_ALLOW_COMMUNITY_EXTENSIONS"),
                        ("allowUnsigned", "QOD_NODE_ALLOW_UNSIGNED_EXTENSIONS"),
                        ("autoinstallKnown", "QOD_NODE_AUTOINSTALL_KNOWN_EXTENSIONS"))
-# Whether the node may open local files (query-on-demand.nodeFiles), the variable the spawn script
+# Whether the node may open local files (quack-on-demand.nodeFiles), the variable the spawn script
 # reads, from the assignment only: off only for a JSON false, on otherwise, as an older manager sends
 # no such key.
 _NODE_FILES_ENV = "QOD_NODE_ALLOW_LOCAL_FILES"
-# The manager's decide limits (query-on-demand.nodeAuthzLimits), assignment key -> the variable
+# The manager's decide limits (quack-on-demand.nodeAuthzLimits), assignment key -> the variable
 # qod-node reads. From the assignment only; an older manager sends none, and a value that is not a
 # JSON integer is dropped, both leaving qod-node's defaults (it refuses to start on a malformed one).
 _NODE_AUTHZ_LIMIT_ENV = (("decideTimeoutMs", "QOD_AUTHZ_DECIDE_TIMEOUT_MS"),

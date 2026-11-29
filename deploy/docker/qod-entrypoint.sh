@@ -2,9 +2,9 @@
 # The image's entrypoint (tini runs it as PID 1's child). One image, three roles, chosen by the
 # first argument:
 #
-#   (none) | manager   the manager, `java ... -jar /app/query-on-demand.jar`
+#   (none) | manager   the manager, `java ... -jar /app/quack-on-demand.jar`
 #   worker             a fleet server: `qod fleet join`, one node per container
-#   anything else      passed to the jar, so `docker run starlakeai/query-on-demand demo` works
+#   anything else      passed to the jar, so `docker run starlakeai/quack-on-demand demo` works
 #
 # The manager always runs with -XX:+ExitOnOutOfMemoryError ahead of $JAVA_OPTS, so a heap OOM ends
 # the JVM and the container's restart policy applies. It is not a JAVA_OPTS default, which any
@@ -18,7 +18,7 @@ java_cmd() {
   # NoSuchFieldError: chunkSize. Add-Opens is in the jar's manifest.
   # shellcheck disable=SC2086  # JAVA_OPTS is a list of flags, split on purpose
   exec java -XX:+ExitOnOutOfMemoryError --sun-misc-unsafe-memory-access=allow \
-    -Darrow.allocation.manager.type=Unsafe ${JAVA_OPTS:-} -jar /app/query-on-demand.jar "$@"
+    -Darrow.allocation.manager.type=Unsafe ${JAVA_OPTS:-} -jar /app/quack-on-demand.jar "$@"
 }
 
 worker() {

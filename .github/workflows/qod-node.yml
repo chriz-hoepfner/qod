@@ -219,7 +219,7 @@ jobs:
           cp libquackwire/binaries/linux-x86_64/libquackwire.so src/main/resources/native/linux-x86_64/
           cp libquackwire/binaries/VERSION src/main/resources/native/
           sbt -no-colors 'set Compile / resourceGenerators := Seq.empty' \
-            'testOnly ai.starlake.query.ondemand.runtime.QodNodeDecideSpec ai.starlake.query.edge.authz.PolicyRouteSpec' \
+            'testOnly ai.starlake.quack.ondemand.runtime.QodNodeDecideSpec ai.starlake.quack.edge.authz.PolicyRouteSpec' \
             2>&1 | tee "$RUNNER_TEMP/row-policy-integration.log"
           ! grep -Eq '\*\*\* (CANCELED|ABORTED) \*\*\*' "$RUNNER_TEMP/row-policy-integration.log"
 
