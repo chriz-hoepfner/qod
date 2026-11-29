@@ -613,6 +613,24 @@ class InMemoryControlPlaneStore extends ControlPlaneStore:
       case None => false
     }
 
+  def insertColumnPolicyIfScopeFree(
+      p: RoleColumnPolicy
+  ): Either[RoleColumnPolicy, RoleColumnPolicy] =
+    synchronized {
+      listColumnPolicies(p.roleId).find(
+        ai.starlake.quack.ondemand.rbac.PolicyScope.of(_) ==
+          ai.starlake.quack.ondemand.rbac.PolicyScope.of(p)
+      ) match
+        case Some(existing) => Left(existing)
+        case None           => Right(insertColumnPolicy(p))
+    }
+
+  def replaceColumnPolicy(p: RoleColumnPolicy): Boolean =
+    columnPolicies.get(p.id) match {
+      case Some(old) => columnPolicies.put(p.id, p.copy(roleId = old.roleId)); true
+      case None      => false
+    }
+
   def deleteColumnPolicy(id: String): Boolean = columnPolicies.remove(id).isDefined
 
   def getColumnPolicy(id: String): Option[RoleColumnPolicy] = columnPolicies.get(id)
@@ -634,6 +652,22 @@ class InMemoryControlPlaneStore extends ControlPlaneStore:
     rowPolicies.get(id) match {
       case Some(p) => rowPolicies.put(id, p.copy(predicateSql = predicateSql)); true
       case None    => false
+    }
+
+  def insertRowPolicyIfScopeFree(p: RoleRowPolicy): Either[RoleRowPolicy, RoleRowPolicy] =
+    synchronized {
+      listRowPolicies(p.roleId).find(
+        ai.starlake.quack.ondemand.rbac.PolicyScope.of(_) ==
+          ai.starlake.quack.ondemand.rbac.PolicyScope.of(p)
+      ) match
+        case Some(existing) => Left(existing)
+        case None           => Right(insertRowPolicy(p))
+    }
+
+  def replaceRowPolicy(p: RoleRowPolicy): Boolean =
+    rowPolicies.get(p.id) match {
+      case Some(old) => rowPolicies.put(p.id, p.copy(roleId = old.roleId)); true
+      case None      => false
     }
 
   def deleteRowPolicy(id: String): Boolean = rowPolicies.remove(id).isDefined

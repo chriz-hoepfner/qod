@@ -777,6 +777,18 @@ object Main extends IOApp with LazyLogging:
         .Try(ai.starlake.quack.ondemand.rbac.NonAsciiPolicyNameReport.report(store))
         .failed
         .foreach(e => logger.warn(s"non-ASCII policy name report: ${e.getClass.getSimpleName}"))
+      // Row and column policies whose catalog, schema or table is blank: they match no table, and
+      // statements of a principal holding one are refused, so each is reported for an operator.
+      scala.util
+        .Try(ai.starlake.quack.ondemand.rbac.BlankPolicyScopeReport.report(store))
+        .failed
+        .foreach(e => logger.warn(s"blank policy scope report: ${e.getClass.getSimpleName}"))
+      // Policies of one role whose names fold alike, stored before writes compared folded names:
+      // the node applies all of them (row policies ORed), so each such role is reported.
+      scala.util
+        .Try(ai.starlake.quack.ondemand.rbac.PolicyScopeCollisionReport.report(store))
+        .failed
+        .foreach(e => logger.warn(s"policy scope collision report: ${e.getClass.getSimpleName}"))
       // Stored masks a create or an update would now refuse (most of all one that can raise an
       // error quoting the unmasked value): they keep applying, each reported for an operator.
       scala.util

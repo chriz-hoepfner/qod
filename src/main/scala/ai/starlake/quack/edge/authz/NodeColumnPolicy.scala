@@ -24,8 +24,13 @@ object NodeColumnPolicy:
       NodeColumnPolicy.apply
     )
 
+  /** A blank scope (empty or whitespace only) matches no column, so a policy holding one would
+    * leave its column unmasked: such a policy is invalid, and a snapshot holding it fails to build,
+    * which refuses every statement of the principal rather than reading the column raw.
+    */
   def valid(p: NodeColumnPolicy): Boolean =
-    List(p.id, p.catalog, p.schema, p.table, p.column).forall(_.nonEmpty) &&
+    p.id.nonEmpty &&
+      List(p.catalog, p.schema, p.table, p.column).forall(_.trim.nonEmpty) &&
       p.sql.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 4096 &&
       ((p.action == "deny" && p.sql.isEmpty) || (p.action == "mask" && p.sql.nonEmpty))
 

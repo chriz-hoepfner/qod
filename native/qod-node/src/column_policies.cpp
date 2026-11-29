@@ -106,15 +106,10 @@ void PrepareMask(ParsedExpression &expr, const ColumnPolicy &policy) {
 unique_ptr<Expression> BindMask(ClientContext &context, TableIndex raw_index, ProjectionIndex position,
                                 const LogicalType &type, const ColumnPolicy &policy) {
 	try {
-		if (!Settings::Get<DefaultCollationSetting>(context).empty()) {
+		// The row binder's rule: a mask binds and runs under the session's settings (TimeZone and
+		// Calendar steer a timestamp's text), so any setting the caller set refuses it.
+		if (PolicySettingsOverridden(context)) {
 			throw PermissionException(kBindingFailure);
-		}
-		for (auto name : {"default_collation", "integer_division", "ieee_floating_point_ops", "lambda_syntax"}) {
-			auto option = DBConfig::GetOptionByName(Identifier(name));
-			if (option && option->setting_idx.IsValid() &&
-			    ClientConfig::GetConfig(context).user_settings.IsSet(option->setting_idx.GetIndex())) {
-				throw PermissionException(kBindingFailure);
-			}
 		}
 		auto parsed = Parser::GetBuiltinParser().ParseSingleExpression(policy.sql);
 		PrepareMask(*parsed, policy);

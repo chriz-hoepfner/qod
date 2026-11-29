@@ -108,3 +108,36 @@ class QuackClientSyncFunctionsSpec extends AnyFlatSpec with Matchers:
       }
     }
   }
+
+  it should "send load queries the filter never denies to a wildcard row-policy holder" in {
+    // A row policy withholds duckdb_tables().estimated_size even from `*.*.* ALL`, so the filter
+    // rewrites the table sync of such a principal: its ATTACH must still complete.
+    assume(Files.isDirectory(storageDir), s"duckdb-quack submodule not checked out at $storageDir")
+    val queries = clientSources.flatMap { p =>
+      LoadQueryRe.findAllMatchIn(Files.readString(p)).map(m => p.getFileName.toString -> m.group(1))
+    }
+    queries should not be empty
+    val user = RbacUser(id = "u-1", tenant = Some("acme"), username = "alice", kind = "user")
+    val eff  = EffectiveSet(
+      user,
+      Nil,
+      Nil,
+      List(RolePermission("rp-1", "r-1", "*", "*", "*", "ALL")),
+      Nil,
+      rowPolicies = List(
+        ai.starlake.quack.ondemand.state.RoleRowPolicy("rlp-1", "r-1", "*", "*", "t", "TRUE")
+      )
+    )
+    val ctx = SchemaContext(
+      defaultDatabase = Some("acme_tpch"),
+      defaultSchema = Some("tpch1"),
+      attachedCatalogs = Set.empty
+    )
+    queries.foreach { (file, sql) =>
+      withClue(s"$file load query:\n$sql\n") {
+        new MetadataFilterRewriter(enabled = true).rewrite(sql, eff, ctx) should not be a[
+          MetadataFilterOutcome.Denied
+        ]
+      }
+    }
+  }

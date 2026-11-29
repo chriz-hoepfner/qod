@@ -162,3 +162,33 @@ class NodeRowPolicySpec extends AnyFlatSpec with Matchers:
     ) shouldBe GuardOutcome.Allow
     native.check("DELETE FROM docs", StatementKind.Dml, e, ctx) shouldBe a[GuardOutcome.Deny]
   }
+
+  it should "fill a restricted token's predicates from its owner's roles (audit finding 3)" in {
+    import ai.starlake.quack.ondemand.auth.TokenRestriction
+    import ai.starlake.quack.ondemand.rbac.Attenuation
+    import ai.starlake.quack.ondemand.state.RbacRole
+    val reader    = RbacRole("r-1", "acme", "reader")
+    val embargoed = RbacRole("r-2", "acme", "embargoed")
+    val owner     = effective("'embargoed' NOT IN (${roles})").copy(roles = List(reader, embargoed))
+    val token     = TokenRestriction.Unrestricted.copy(roles = Some(Set("reader")))
+    val pool      = PoolKey("acme", "db", "bi")
+    // As the handshake and RoutedExecutor hand it on: already narrowed, restriction on the set.
+    val narrowed = Attenuation.attenuatedBy(owner, token)
+    narrowed.roles shouldBe List(reader)
+    val asToken  = NodePrincipal.of(Some(narrowed), pool, DecidePurpose.Live)
+    val asOwner  = NodePrincipal.of(Some(owner), pool, DecidePurpose.Live)
+    val ownerSql = "'embargoed' NOT IN ('reader', 'embargoed')"
+    NodeRowPolicy.of(asOwner).map(_.sql) shouldBe List(ownerSql)
+    NodeRowPolicy.of(asToken).map(_.sql) shouldBe List(ownerSql)
+    // The snapshot cache keys the filled identity: a token whose owner held other roles (the same
+    // narrowed set and restriction) never reads another owner's prepared predicates.
+    val other   = Attenuation.attenuatedBy(owner.copy(roles = List(reader)), token)
+    val asOther = NodePrincipal.of(Some(other), pool, DecidePurpose.Live)
+    NodeHandles.contextDigest(asOther.context) should not be NodeHandles.contextDigest(
+      asToken.context
+    )
+    val snapshots = new NodePolicySnapshots()
+    snapshots.of(asToken, "ctx", 1L, true, false).rows.map(_.sql) shouldBe List(ownerSql)
+    snapshots.of(asOther, "ctx", 1L, true, false).rows.map(_.sql) shouldBe
+      List("'embargoed' NOT IN ('reader')")
+  }

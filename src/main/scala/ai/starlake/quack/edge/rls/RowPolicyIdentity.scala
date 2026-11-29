@@ -26,6 +26,9 @@ object RowPolicyIdentity:
   private def literals(values: List[String]): String =
     if values.isEmpty then "NULL" else values.map(literal).mkString(", ")
 
+  /** `predicate` with its identity tokens filled from the owner's identity: a token's attenuation
+    * narrows `eff.roles`, never `identityRoles` / `identityGroups`, and leaves the user alone.
+    */
   def fill(predicate: String, eff: EffectiveSet): String =
     require(safeTokenLocations(predicate), "identity tokens must be complete SQL values")
     val tenant = eff.user.tenant.getOrElse("")
@@ -33,8 +36,8 @@ object RowPolicyIdentity:
       "user"     -> literal(eff.user.username),
       "tenant"   -> literal(tenant),
       "tenantId" -> literal(tenant),
-      "roles"    -> literals(eff.roles.map(_.name)),
-      "groups"   -> literals(eff.groups.map(_.name))
+      "roles"    -> literals(eff.identityRoles.map(_.name)),
+      "groups"   -> literals(eff.identityGroups.map(_.name))
     )
     Tokens.replaceAllIn(
       predicate,

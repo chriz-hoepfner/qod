@@ -63,7 +63,9 @@ object SessionGrants extends LazyLogging:
       poolPerms = Nil,
       columnPolicies = Nil,
       rowPolicies = Nil,
-      verbCeiling = Some(Set.empty)
+      verbCeiling = Some(Set.empty),
+      policyRoles = None,
+      policyGroups = None
     )
 
   /** The handshake's gates for `request`, the tenant's version read first: Right with the

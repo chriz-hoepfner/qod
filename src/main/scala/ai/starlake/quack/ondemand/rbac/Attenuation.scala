@@ -11,6 +11,11 @@ import ai.starlake.quack.ondemand.auth.TokenRestriction
   * matching policy is unfiltered on the node, so dropping a policy-carrying role while keeping a
   * grant-carrying one would let the child see MORE rows than its parent. Anyone tempted to filter
   * policies here should read `AttenuationSpec`'s regression test first.
+  *
+  * For the same reason the identity a row policy is filled with (`${roles}`, `${groups}`) stays the
+  * owner's: the narrowed set records the owner's lists in `policyRoles` / `policyGroups`, which
+  * `RowPolicyIdentity.fill` reads. A predicate such as `'embargoed' NOT IN (${roles})` filled from
+  * the token's narrowed roles would show the token rows its owner is refused.
   */
 object Attenuation:
 
@@ -74,5 +79,9 @@ object Attenuation:
         columnPolicies = eff.columnPolicies,
         rowPolicies = eff.rowPolicies,
         verbCeiling = ceiling,
-        restriction = Some(restriction)
+        restriction = Some(restriction),
+        // The identity a row policy sees stays the owner's: the first attenuation records it, a
+        // later one keeps it (`identityRoles` is the recorded list once set).
+        policyRoles = Some(eff.identityRoles),
+        policyGroups = Some(eff.identityGroups)
       )

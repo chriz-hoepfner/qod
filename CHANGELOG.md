@@ -14,6 +14,85 @@
 
 ### Fixed
 
+- **A manifest import can no longer store a row policy that filters nothing.** The interactive
+  create refused a row policy whose catalog, schema or table is blank, but the full manifest import
+  and the RBAC-only import checked only the predicate and stored the scope as written. A
+  whitespace-only name passed the transport's check, matched no scan, and left the table it was
+  meant to filter unfiltered for the role's users. Both imports now validate a row policy with the
+  create's own rule (scope not blank after trim, predicate valid) before anything is written, so a
+  refused import leaves every stored policy in place, and store the canonical predicate, as the
+  create does. The manager no longer sends a row or column policy whose catalog, schema or table
+  (or a column policy's column) is blank after trim to a node: a principal holding one has every
+  statement refused, as for an empty name, never an unfiltered read. Boot prints one stderr `WARN:`
+  line per stored row or column policy whose catalog, schema or table is blank after trim
+  (`BlankPolicyScopeReport`), naming tenant, role and policy id: delete each and create it again.
+
+- **A session setting now makes masked columns unreadable for that session.** A column mask binds
+  and runs under the session's settings, and a tenant user may SET some that change its result:
+  `TimeZone` and `calendar` move the text of a timestamp a mask renders, so sweeping `TimeZone`
+  could reveal a hidden hour. The node now refuses a mask, as it already refused a row predicate,
+  while the session has set any setting of DuckDB or of an extension other than `schema` and
+  `search_path`, or while a default collation is in effect (before, only `default_collation`,
+  `integer_division`, `ieee_floating_point_ops` and `lambda_syntax`). A read of a masked column
+  answers `QoD: column mask cannot be applied safely with its original column type` until the
+  session RESETs the setting; columns without a mask read as before, and `SET schema` / `SET
+  search_path` keep working. A statement prepared before such a SET is bound again when it is
+  executed in a session holding row or column policies, so it is refused the same way instead of
+  running its mask or predicate under the new setting.
+- **A row policy scoped to a user table macro refuses the read.** Row policies apply to table
+  scans only, so one naming a table macro a secure view expands filtered nothing, while a column
+  policy so scoped already refused. The node now answers `a row policy scoped to a table macro;
+  scope it to its base tables instead`, as for a view.
+- **A signed policy naming a blank catalog, schema or table is refused by the node.** A row or
+  column policy whose catalog, schema or table is empty or only ASCII whitespace now refuses the
+  whole handle or policy snapshot, as an empty one did, so the statement fails closed.
+- **A row-policy holder reads no row-count estimate from the catalog listings.** `duckdb_tables()`
+  answered `estimated_size`, DuckDB's whole-table row estimate, to a principal holding a row policy,
+  counting the rows the policy hides; MCP already withheld counts from such a principal, and the
+  node refuses EXPLAIN on a row-policy table for the same reason. The metadata filter now answers
+  the column NULL (every other column in place) to any principal holding a row policy, whatever
+  table the policy names, including one holding `*.*.* ALL` or an explicit information_schema
+  grant, whose listings it otherwise leaves unfiltered; for such a principal it rewrites
+  `duckdb_tables()` only. A `duckdb_tables` spelling it cannot rewrite (no parentheses, qualified,
+  with arguments, in a string, in a write, in an ORDER BY subquery) is refused to such a principal,
+  and so is, as for a principal whose listings the filter narrows, a COPY of a listing and a COPY
+  the gateway cannot read alone (in a batch, behind EXPLAIN or PREPARE). No other listing a non-superuser may call carries a row count or
+  a size. The quack client's ATTACH sync reads no estimate and still completes.
+- **A Flight SQL prepared statement answers only its own session.** GetSchema and GetFlightInfo of
+  a prepared handle returned its schema to any caller holding the handle, and ClosePreparedStatement
+  removed it, while Execute checked that the caller created it. All of them now answer another
+  session's handle as an unknown one (`INVALID_ARGUMENT` "no such prepared statement", and a close
+  that does nothing); Execute and Update no longer answer `UNAUTHORIZED` "does not belong to this
+  session", which told the caller that the handle exists. GetSchema and GetFlightInfo also check the
+  session as Execute does (a session gone is `UNAUTHENTICATED`, grants resolved again once the
+  tenant's policy version moved), and probe a probed statement again when the session's grants
+  changed since it was probed, so a revoked grant refuses the schema as it refuses the Execute.
+- **The refusal of a write to a row-policy table no longer says a plain INSERT is allowed.** The
+  node refuses every write to a table a principal's row policy covers, INSERT included; the
+  gateway's refusal of the other writes said "only a plain INSERT of new rows is allowed". It now
+  reads "refused, INSERT included". `docs/node-row-security.md`, the README and CLAUDE.md no longer
+  describe column masks as a gateway rewrite: masks and row filters are both bound on the node.
+- **A row or column policy respelled in another case replaces the one it names.** The node matches
+  a policy's catalog, schema, table and column names as DuckDB binds names, folding ASCII letters
+  only, and applies every policy of a role that matches, row policies combined with OR. Writes
+  compared names exactly, so `CREATE OR REPLACE ROW POLICY ON sales.orders ...` after `CREATE ROW
+  POLICY ON Sales.Orders ... USING (true)` added a second policy and the role still saw every row
+  (a column policy so respelled kept an old deny or made two masks conflict). The SQL admin
+  dialect now finds the policy to replace or drop by folded names: a replace rewrites that one
+  policy, its names taking the new spelling, and drops any other that folds alike; a drop removes
+  them all. REST `role/row-policy/create` and `role/column-policy/create` (and MCP
+  `create_row_policy`, `create_column_policy`) answer `409 policy_exists`, naming the stored
+  policy's id, when the role already holds one whose names fold alike, checked and inserted in one
+  transaction under the role's lock. A manifest import refuses a role carrying two such row
+  policies or two such column policies. Names differing in a non-ASCII letter's case (`"Clés"`,
+  `"clÉs"`) stay two policies, as they are two tables to DuckDB. Boot prints one stderr `WARN:`
+  line per role already holding such policies, naming tenant, role and policy ids: all of them
+  apply until all but one are dropped (by id, or with one `CREATE OR REPLACE`). The dialect's
+  table grants follow the same rule: `REVOKE ... ON <table>` spelled in another case than the
+  `GRANT` removes every grant of that verb whose names fold alike (it answered `revoked 0` and
+  left the grant in place), and a `GRANT` so spelled answers `grant already present` instead of
+  adding a second row.
+
 - **A table's snapshot list holds all of its commits** (#313). `GET
   /api/catalog/tenant/<t>/database/<db>/snapshots?table=<schema>.<table>` left out every snapshot
   of an inlined write (`inlined_insert`, `inlined_delete`, which DuckDB 2.0 uses for small writes)
@@ -23,6 +102,59 @@
   names the tables it touched, and `?table=` follows a live table by its id, as `table_history`
   does, so its list spans renames and starts at a `CREATE OR REPLACE`; a table no longer live is
   still matched by name.
+- **A tenant admin can no longer change another tenant's RBAC rows while a replica's cache lags.**
+  The tenant that owns a role, a group, a role permission, a column policy or a row policy was read
+  from the replica's in-memory RBAC cache, and the scope check admits an id it cannot place (so the
+  handler can answer 404). A row the control plane held but the cache did not yet (during a
+  restore, or before a peer's notification arrived) therefore let a tenant-A admin update or delete
+  a tenant-B policy, permission, role or group. Ownership is now read from the control plane, and
+  so are the existence and tenant checks of the role, group, membership and pool-grant writes; a
+  missing id still answers 404.
+- **A statement is authorized against one generation of the RBAC graph.** A cache reload cleared
+  and refilled the cached graph while handshakes read it, so a principal could be resolved with a
+  direct role's table grant but without a group-derived role, and so without that role's row
+  filter, column deny or mask. The graph is now one immutable value replaced in a single write, and
+  each effective-set resolution reads one value throughout.
+- **A handshake whose user is deleted while it is resolved is refused.** A tenant user's row that
+  disappeared between identification and the effective-set lookup was given an empty set, so an
+  OPA tenant's OPA decided without the user's memberships. The handshake is now refused as for an
+  unknown user.
+- **A personal access token restricted to some roles fills row policies with its owner's roles.**
+  `${roles}` in a row predicate was filled from the token's narrowed role list, so a predicate such
+  as `'embargoed' NOT IN (${roles})` hid every row from the owner and showed every row to a token
+  restricted to `{reader}`, on REST and MCP `run_sql`, the data edge and any other path a token
+  reaches. A token still narrows the grants it carries, never the identity a policy sees: every
+  identity token (`${roles}`, `${groups}`, `${user}`, `${tenant}`, `${tenantId}`) is now filled from
+  the owner's own identity, also after a session resolves its grants again on a policy-version
+  move. A narrowed set's session context digest and policy snapshot key include the owner's role
+  and group lists, so two tokens whose owners differ never share a cached verdict or snapshot.
+- **A rename, drop or retype can no longer detach or subvert a column or row policy.** Policies
+  match tables and columns by name, and a principal holding none of them could change what they
+  name: a migrator role or a tenant admin with DDL rights (DDL alone, no read, was enough) ran
+  `ALTER TABLE t RENAME COLUMN ssn TO ssn2` or `ALTER TABLE t RENAME TO t2`, and the policy holders
+  then read the new name with no mask, deny or row filter wherever a grant covered it (`*.*.*`
+  included); or dropped a row predicate's column and added one of that name with a default of
+  their choosing, or rewrote it with `ALTER COLUMN region TYPE VARCHAR USING 'EU'`, and the
+  predicate then passed every row. qod-node now describes what an `ALTER` renames (a table, a
+  view, a column or a nested field), drops (a column or a nested field) or retypes (with or
+  without `USING`), and the decider refuses it to every principal but superusers, in QoD and OPA
+  modes alike:
+  - a rename of a table or view that a policy of the tenant names exactly (a policy whose table is
+    `*` still covers the new name): `QoD: table <t> is named by a policy; a superuser must rename
+    it`;
+  - a rename, drop or retype of a column a column policy covering the table names (wildcard scopes
+    included): `QoD: column <t>.<c> is named by a policy; a superuser must drop it`;
+  - a rename, drop or retype of any column of a table a row policy covers, since its predicate
+    binds the table's columns by name: `QoD: column <t>.<c> of a table a row policy covers cannot be
+    retyped; a superuser must do it`.
+
+  Every other `ALTER TABLE` stays allowed: `ADD COLUMN` and `ADD FIELD` cannot reuse a live name,
+  and defaults, `NOT NULL`, constraints, comments, partitioning, sort order and table options
+  change no stored value. A superuser's change is allowed as before, and leaves the policies naming
+  the old names and types: re-scope them yourself, or the mask, deny or row filter stops applying
+  (a mask whose type no longer matches its column refuses every read of it). Restart every node
+  after upgrading: a node started before it describes none of these changes, so it keeps allowing
+  them.
 
 ## 0.15.2
 

@@ -27,8 +27,9 @@ class OpaHandshakeSpec extends AnyFlatSpec with Matchers:
     * `carol`, no grant: the fail-closed rule treats anything but exactly `qod` as opa, wired or
     * not. A superuser row `root` (tenant = None) exists for every tenant.
     */
-  private def freshSup(): PoolSupervisor =
-    val s                                            = new InMemoryControlPlaneStore()
+  private def freshSup(
+      s: InMemoryControlPlaneStore = new InMemoryControlPlaneStore()
+  ): PoolSupervisor =
     def seedTenant(id: String, acl: TenantAcl): Unit =
       s.upsertTenant(Tenant(id = id, displayName = id, acl = acl))
       s.upsertTenantDb(
@@ -152,3 +153,23 @@ class OpaHandshakeSpec extends AnyFlatSpec with Matchers:
   "authorizeHandshake" should "keep its string-left contract through the delegate" in:
     sup.wireOpa(StubAccess(Left(HandshakeDenial.Denied("nope"))))
     sup.authorizeHandshake("acme", "bi", "alice", superuserAdmissible = true) shouldBe Left("nope")
+
+  /** A row that `findUserForLogin` still finds but `getUserById` no longer does: the user was
+    * deleted between identification and the effective-set resolution.
+    */
+  private final class VanishingStore extends InMemoryControlPlaneStore:
+    @volatile var vanished: Set[String]                    = Set.empty
+    override def getUserById(id: String): Option[RbacUser] =
+      if vanished.contains(id) then None else super.getUserById(id)
+
+  "authorizeHandshakeDetailed" should "refuse a tenant user whose row vanished before resolution, never asking OPA" in:
+    val store = new VanishingStore
+    val s     = freshSup(store)
+    val stub  = StubAccess(Right(()))
+    s.wireOpa(stub)
+    store.vanished = Set(store.findUserForLogin("acme", "alice").get.id)
+    s.authorizeHandshakeDetailed(req("acme", "alice")) match
+      case Left(HandshakeDenial.Denied(m)) =>
+        m shouldBe "user 'alice' is not registered in tenant 'acme'"
+      case other => fail(other.toString)
+    stub.seen shouldBe Nil

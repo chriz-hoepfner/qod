@@ -38,6 +38,35 @@ bool RowPolicyMatches(const RowPolicy &p, const std::string &catalog, const std:
 	return matches(p.catalog, catalog) && matches(p.schema, schema) && matches(p.table, table);
 }
 
+bool BlankPolicyScope(const std::string &name) {
+	return name.find_first_not_of(" \t\n\v\f\r") == std::string::npos;
+}
+
+bool PolicySettingsOverridden(ClientContext &context) {
+	if (!Settings::Get<DefaultCollationSetting>(context).empty()) {
+		return true;
+	}
+	// Match secure-view safety: unclassified session overrides fail closed, including
+	// extension settings such as TimeZone and Calendar. A short denylist drifts.
+	auto &settings = ClientConfig::GetConfig(context).user_settings;
+	auto changed = [&](idx_t index, const std::string &name) {
+		return settings.IsSet(index) && name != "schema" && name != "search_path";
+	};
+	for (idx_t i = 0; i < DBConfig::GetOptionCount(); ++i) {
+		auto option = DBConfig::GetOptionByIndex(i);
+		if (option && option->setting_idx.IsValid() && changed(option->setting_idx.GetIndex(), option->name)) {
+			return true;
+		}
+	}
+	for (auto &entry : DBConfig::GetConfig(context).GetExtensionSettings()) {
+		if (entry.second.setting_index.IsValid() &&
+		    changed(entry.second.setting_index.GetIndex(), entry.first.GetIdentifierName())) {
+			return true;
+		}
+	}
+	return false;
+}
+
 namespace {
 constexpr const char *kBindingFailure = "QoD: row policy could not be bound to its table";
 constexpr const char *kPlacementFailure = "QoD: row policy filter placement could not be verified";
@@ -92,26 +121,8 @@ unique_ptr<Expression> BindPredicate(ClientContext &context, LogicalGet &get, co
 									 const RowPolicyObserver &failure) {
 	const RowPolicy *current = &policies.front();
 	try {
-		if (!Settings::Get<DefaultCollationSetting>(context).empty()) {
+		if (PolicySettingsOverridden(context)) {
 			throw PermissionException(kBindingFailure);
-		}
-		// Match secure-view safety: unclassified session overrides fail closed, including
-		// extension settings such as TimeZone and Calendar. A short denylist drifts.
-		auto &settings = ClientConfig::GetConfig(context).user_settings;
-		auto changed = [&](idx_t index, const std::string &name) {
-			return settings.IsSet(index) && name != "schema" && name != "search_path";
-		};
-		for (idx_t i = 0; i < DBConfig::GetOptionCount(); ++i) {
-			auto option = DBConfig::GetOptionByIndex(i);
-			if (option && option->setting_idx.IsValid() && changed(option->setting_idx.GetIndex(), option->name)) {
-				throw PermissionException(kBindingFailure);
-			}
-		}
-		for (auto &entry : DBConfig::GetConfig(context).GetExtensionSettings()) {
-			if (entry.second.setting_index.IsValid() &&
-				changed(entry.second.setting_index.GetIndex(), entry.first.GetIdentifierName())) {
-				throw PermissionException(kBindingFailure);
-			}
 		}
 		if (!get.projection_ids.empty()) {
 			throw PermissionException(kBindingFailure);

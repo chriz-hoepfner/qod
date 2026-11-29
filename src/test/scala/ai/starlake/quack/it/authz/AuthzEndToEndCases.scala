@@ -451,6 +451,17 @@ abstract class AuthzEndToEndCases(
         "predicateSql" -> s("id = 1")
       )
     )
+    // The schema-change cases: a row policy on lake rp_ledger, which they create.
+    stack.post(
+      "/api/role/row-policy/create",
+      obj(
+        "roleId"       -> s(fedRows),
+        "catalogName"  -> s(lake),
+        "schemaName"   -> s("main"),
+        "tableName"    -> s("rp_ledger"),
+        "predicateSql" -> s("region = 'EU'")
+      )
+    )
     // The statement-text cases (owner ruling D30): a plain view bob creates, read by a policy
     // holder of each kind; quinn holds no policy until one case adds one.
     grant(lake, "main", "stmt_text_v", "RO", feedMasked)
@@ -2913,6 +2924,97 @@ abstract class AuthzEndToEndCases(
         node = "not available to principals with column or row policies"
       )
     finally admin("lake", s"DROP VIEW IF EXISTS $view")
+  }
+
+  "a rename of what a policy names" should "be refused by the node to a principal without the policy" in {
+    ready()
+    feedRange // feed_a, whose email column mona reads masked
+    // bob holds the default `*.*.* ALL` (DDL included) and no policy: renaming feed_a or its email
+    // away would leave mona's mask naming nothing, so a grant covering the new name would read it
+    // raw. The node refuses both, and feed_a keeps its names.
+    refused(
+      "bob",
+      "lake",
+      s"ALTER TABLE $lake.main.feed_a RENAME COLUMN email TO email_raw",
+      node = s"QoD: column $lake.main.feed_a.email is named by a policy; a superuser must rename it"
+    )
+    refused(
+      "bob",
+      "lake",
+      s"ALTER TABLE $lake.main.feed_a RENAME TO feed_raw",
+      node = s"QoD: table $lake.main.feed_a is named by a policy; a superuser must rename it"
+    )
+    allowed("mona", "lake", s"SELECT email FROM $lake.main.feed_a WHERE id = 1", Some(List("***")))
+    // A table no policy names renames as before, one per door.
+    doors.foreach { d =>
+      val table = s"rn_free_${d.toString.toLowerCase}"
+      admin("lake", s"CREATE OR REPLACE TABLE $lake.main.$table (id INTEGER, v VARCHAR)")
+      try
+        withClue(s"[$d] ") {
+          as(d, "bob", "lake", s"ALTER TABLE $lake.main.$table RENAME COLUMN v TO w") shouldBe
+            a[Right[?, ?]]
+          as(d, "bob", "lake", s"ALTER TABLE $lake.main.$table RENAME TO ${table}_2") shouldBe
+            a[Right[?, ?]]
+        }
+      finally
+        admin("lake", s"DROP TABLE IF EXISTS $lake.main.$table")
+        admin("lake", s"DROP TABLE IF EXISTS $lake.main.${table}_2")
+    }
+  }
+
+  "a drop or retype of a column of a row-policy table" should "be refused by the node to a principal without the policy" in {
+    ready()
+    val table = s"$lake.main.rp_ledger"
+    admin("lake", s"CREATE OR REPLACE TABLE $table (id INTEGER, region VARCHAR, amount INTEGER)")
+    try
+      admin("lake", s"INSERT INTO $table VALUES (1, 'EU', 10), (2, 'US', 20)")
+      // rhea's row policy reads `region = 'EU'`. bob (`*.*.* ALL`, no policy) cannot drop region to
+      // add it back with a default, nor rewrite it with USING: either would let her read every row.
+      refused(
+        "bob",
+        "lake",
+        s"ALTER TABLE $table DROP COLUMN region",
+        node = s"QoD: column $table.region of a table a row policy covers cannot be dropped; " +
+          "a superuser must do it"
+      )
+      doors.foreach { d =>
+        withClue(s"[$d] ") {
+          // With the drop refused, the add of the same name finds it live.
+          as(
+            d,
+            "bob",
+            "lake",
+            s"ALTER TABLE $table ADD COLUMN region VARCHAR DEFAULT 'EU'"
+          ) shouldBe
+            a[Left[?, ?]]
+        }
+      }
+      refused(
+        "bob",
+        "lake",
+        s"ALTER TABLE $table ALTER region TYPE VARCHAR USING 'EU'",
+        node = s"QoD: column $table.region of a table a row policy covers cannot be retyped; " +
+          "a superuser must do it"
+      )
+      refused(
+        "bob",
+        "lake",
+        s"ALTER TABLE $table ALTER COLUMN amount SET DATA TYPE BIGINT",
+        node = s"QoD: column $table.amount of a table a row policy covers cannot be retyped; " +
+          "a superuser must do it"
+      )
+      admin("lake", s"SELECT region FROM $table ORDER BY id") shouldBe List("EU", "US")
+      // An ALTER that changes no stored value stays allowed: a new column, a default.
+      doors.foreach { d =>
+        withClue(s"[$d] ") {
+          val note = s"note_${d.toString.toLowerCase}"
+          as(d, "bob", "lake", s"ALTER TABLE $table ADD COLUMN $note VARCHAR") shouldBe
+            a[Right[?, ?]]
+          as(d, "bob", "lake", s"ALTER TABLE $table ALTER COLUMN $note SET DEFAULT 'x'") shouldBe
+            a[Right[?, ?]]
+        }
+      }
+    finally admin("lake", s"DROP TABLE IF EXISTS $table")
   }
 
   "DuckLake maintenance, CHECKPOINT and option setting" should "be the superusers'" in {

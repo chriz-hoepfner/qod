@@ -340,6 +340,15 @@ public:
 		if (!installed_ || !authz_ || RebindRequired(stored, current_, authz_->Now())) {
 			return RebindQueryInfo::ATTEMPT_TO_REBIND;
 		}
+		// A bound mask or row predicate reads the session's settings when it runs (a timestamp's text
+		// follows TimeZone), and nothing in DuckDB ties a rebind to a SET: 2.0.1 rebinds the
+		// statements the engine tests prepare for its own reasons, which may change. While the session
+		// holds policies and a setting the policy binders refuse, bind it again, so that they decide
+		// under the settings it would run with.
+		if ((!current_.row_policies.empty() || !current_.column_policies.empty()) &&
+		    PolicySettingsOverridden(context)) {
+			return RebindQueryInfo::ATTEMPT_TO_REBIND;
+		}
 		return RebindQueryInfo::DO_NOT_REBIND;
 	}
 

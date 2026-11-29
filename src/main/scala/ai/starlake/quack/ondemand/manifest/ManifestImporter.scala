@@ -155,15 +155,20 @@ object ManifestImporter extends LazyLogging:
     }
 
     m.roles.foreach { r =>
+      // The create's definition contract (scope and predicate), shared by the full import and the
+      // RBAC-only import: a blank scope matches no table and would leave it unfiltered.
       r.rowPolicies.foreach { p =>
-        ai.starlake.quack.edge.rls.RowPredicateValidator.validate(p.predicateSql) match
-          case ai.starlake.quack.edge.rls.RowPredicateValidator.Invalid(reason) =>
+        ai.starlake.quack.edge.rls.RowPolicyDefinition
+          .validate(p.catalog, p.schema, p.table, p.predicateSql)
+          .left
+          .foreach(reason =>
             errs += s"role '${r.name}': invalid row policy on ${p.catalog}.${p.schema}.${p.table}: $reason"
-          case _ => ()
+          )
       }
       if !knownTenants.contains(r.tenant) then
         errs += s"role '${r.name}': tenant '${r.tenant}' not in YAML or DB"
     }
+    errs ++= policyScopeCollisions(m)
     m.groups.foreach { g =>
       if !knownTenants.contains(g.tenant) then
         errs += s"group '${g.name}': tenant '${g.tenant}' not in YAML or DB"
@@ -371,6 +376,38 @@ object ManifestImporter extends LazyLogging:
       }
     }
     errs.toList
+
+  /** One error per manifest role holding two or more row policies, or two or more column policies,
+    * whose names DuckDB reads as one object (`PolicyScope`: ASCII letters folded only), naming the
+    * tenant, the role and the folded scope, never a predicate or a mask: the node would apply all
+    * of them, row policies combined with OR, so one role holds one policy per scope.
+    */
+  def policyScopeCollisions(m: ConfigManifest): List[String] =
+    import ai.starlake.quack.ondemand.rbac.PolicyScope
+    m.roles.flatMap { r =>
+      def error(what: String, key: List[String]) =
+        s"role '${r.name}' in tenant '${r.tenant}': two or more $what on ${key.mkString(".")}, " +
+          "names DuckDB binds as one (ASCII letters folded): keep one"
+      PolicyScope
+        .collisions(r.rowPolicies)(
+          _ => r.name,
+          p => PolicyScope.rowKey(p.catalog, p.schema, p.table)
+        )
+        .map(ps =>
+          error("row policies", PolicyScope.rowKey(ps.head.catalog, ps.head.schema, ps.head.table))
+        ) ++
+        PolicyScope
+          .collisions(r.columnPolicies)(
+            _ => r.name,
+            p => PolicyScope.columnKey(p.catalog, p.schema, p.table, p.column)
+          )
+          .map(ps =>
+            error(
+              "column policies",
+              PolicyScope.columnKey(ps.head.catalog, ps.head.schema, ps.head.table, ps.head.column)
+            )
+          )
+    }
 
   /** One error per manifest tenant-db whose metastore holds a key outside
     * [[TenantDb.KnownMetastoreKeys]], naming the tenant, the tenant-db and every such key, never a
@@ -1036,7 +1073,15 @@ object ManifestImporter extends LazyLogging:
                     catalogName = mrp.catalog,
                     schemaName = mrp.schema,
                     tableName = mrp.table,
-                    predicateSql = mrp.predicateSql
+                    predicateSql = ai.starlake.quack.edge.rls.RowPolicyDefinition
+                      .validate(mrp.catalog, mrp.schema, mrp.table, mrp.predicateSql)
+                      .fold(
+                        _ =>
+                          throw new IllegalStateException(
+                            "row policy changed after manifest validation"
+                          ),
+                        identity
+                      )
                   )
                 )
               }

@@ -61,6 +61,9 @@ package ai.starlake.quack.ondemand
   *   - [[ai.starlake.quack.ondemand.SupervisorError.NameTaken NameTaken]]: a platform role's name
   *     (compared ignoring case) is already taken, or a user create names a superuser and another
   *     kind, which would demote it; REST 409 `name_taken`.
+  *   - [[ai.starlake.quack.ondemand.SupervisorError.PolicyExists PolicyExists]]: the role already
+  *     holds a row or column policy whose names DuckDB reads as the new one's (ASCII letters
+  *     folded), which the node would apply beside it; REST 409 `policy_exists`, naming its id.
   */
 enum SupervisorError(val message: String):
   case NotFound(msg: String)                        extends SupervisorError(msg)
@@ -83,3 +86,4 @@ enum SupervisorError(val message: String):
   case LocalFilesOff(msg: String)                   extends SupervisorError(msg)
   case DefaultDatabaseMismatch(msg: String)         extends SupervisorError(msg)
   case NameTaken(msg: String)                       extends SupervisorError(msg)
+  case PolicyExists(msg: String)                    extends SupervisorError(msg)

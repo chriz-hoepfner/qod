@@ -423,8 +423,25 @@ trait ControlPlaneStore:
   def listColumnPolicies(roleId: String): List[RoleColumnPolicy]
   def listAllColumnPolicies(): List[RoleColumnPolicy]
 
+  /** Inserts `p` unless its role already holds a column policy whose scope DuckDB reads as `p`'s
+    * (`ai.starlake.quack.ondemand.rbac.PolicyScope`: ASCII letters folded only), answered as `Left`
+    * with that policy. The check and the insert run in one transaction holding the role's policy
+    * lock, so two writers cannot both insert.
+    */
+  def insertColumnPolicyIfScopeFree(p: RoleColumnPolicy): Either[RoleColumnPolicy, RoleColumnPolicy]
+
+  /** Writes every field of `p` but its id and role onto the column policy `p.id`; false when none.
+    */
+  def replaceColumnPolicy(p: RoleColumnPolicy): Boolean
+
   // ----- Row policies -----
   def insertRowPolicy(p: RoleRowPolicy): RoleRowPolicy
+
+  /** [[insertColumnPolicyIfScopeFree]] for a row policy. */
+  def insertRowPolicyIfScopeFree(p: RoleRowPolicy): Either[RoleRowPolicy, RoleRowPolicy]
+
+  /** Writes every field of `p` but its id and role onto the row policy `p.id`; false when none. */
+  def replaceRowPolicy(p: RoleRowPolicy): Boolean
   def updateRowPolicy(id: String, predicateSql: String): Boolean
   def deleteRowPolicy(id: String): Boolean
   def getRowPolicy(id: String): Option[RoleRowPolicy]

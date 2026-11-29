@@ -77,8 +77,8 @@ final class NodePolicySnapshots(
         Json.obj(
           "user"   -> Json.fromString(e.user.username),
           "tenant" -> Json.fromString(e.user.tenant.getOrElse("")),
-          "roles"  -> Json.arr(e.roles.map(r => Json.fromString(r.name))*),
-          "groups" -> Json.arr(e.groups.map(g => Json.fromString(g.name))*)
+          "roles"  -> Json.arr(e.identityRoles.map(r => Json.fromString(r.name))*),
+          "groups" -> Json.arr(e.identityGroups.map(g => Json.fromString(g.name))*)
         )
       )
       cache.get(

@@ -222,6 +222,7 @@ object BootFactories extends LazyLogging:
       poolCatalog = key =>
         sup.get(key).flatMap(st => AuthzDecider.attachedCatalog(st.kindWire, st.metastore)),
       parentPoolsOf = sup.parentPoolNamesOf,
+      tenantPolicies = sup.tenantPolicies,
       locations = locationRules,
       opa = opa,
       opaCfg = opaCfg

@@ -911,3 +911,70 @@ class PostgresControlPlaneStoreSpec extends AnyFlatSpec with Matchers:
       val noPools = store.findGroup(tenant.id, BuiltinRbac.NoPools).get
       store.listPoolPermissionsForGroup(noPools.id) shouldBe Nil
     }
+
+  // A policy scope compares as DuckDB binds names (ASCII letters folded, nothing else), so the
+  // check and the insert run in one transaction under the role's lock, not through a unique index
+  // (Postgres' lower() folds the non-ASCII letters DuckDB keeps apart).
+  "RBAC: policy scopes" should "refuse a row policy whose names fold to a stored one's" in
+    withStore { store =>
+      store.upsertTenant(tenant)
+      store.upsertRole(role)
+      val first = RoleRowPolicy("rp-1", "r-1", "Lake", "Sales", "Orders", "true")
+      store.insertRowPolicyIfScopeFree(first) shouldBe Right(first)
+      store.insertRowPolicyIfScopeFree(
+        RoleRowPolicy("rp-2", "r-1", "lake", "sales", "orders", "region = 'EU'")
+      ) shouldBe Left(first)
+      val accented = RoleRowPolicy("rp-3", "r-1", "lake", "sales", "ORDERSÉ", "true")
+      store.insertRowPolicyIfScopeFree(accented) shouldBe Right(accented)
+      store.insertRowPolicyIfScopeFree(
+        RoleRowPolicy("rp-4", "r-1", "lake", "sales", "ordersé", "true")
+      ) shouldBe a[Right[?, ?]]
+      store.listRowPolicies("r-1").map(_.id) shouldBe List("rp-1", "rp-3", "rp-4")
+    }
+
+  it should "refuse a column policy whose names and column fold to a stored one's" in
+    withStore { store =>
+      store.upsertTenant(tenant)
+      store.upsertRole(role)
+      val first = RoleColumnPolicy("cp-1", "r-1", "*", "Sales", "Users", "Email", "deny", None)
+      store.insertColumnPolicyIfScopeFree(first) shouldBe Right(first)
+      store.insertColumnPolicyIfScopeFree(
+        RoleColumnPolicy("cp-2", "r-1", "*", "sales", "users", "email", "mask", Some("'x'"))
+      ) shouldBe Left(first)
+      store.insertColumnPolicyIfScopeFree(
+        RoleColumnPolicy("cp-3", "r-1", "*", "sales", "users", "phone", "deny", None)
+      ) shouldBe a[Right[?, ?]]
+      store.listColumnPolicies("r-1").map(_.id) shouldBe List("cp-1", "cp-3")
+    }
+
+  it should "let one of several concurrent writers of folding scopes insert" in withStore { store =>
+    store.upsertTenant(tenant)
+    store.upsertRole(role)
+    val spellings = List("orders", "Orders", "ORDERS", "oRDERS", "OrDeRs", "ordeRS")
+    val start     = new java.util.concurrent.CountDownLatch(1)
+    val tasks     = spellings.zipWithIndex.map { (t, i) =>
+      val task = new FutureTask[Either[RoleRowPolicy, RoleRowPolicy]](() =>
+        start.await()
+        store.insertRowPolicyIfScopeFree(RoleRowPolicy(s"rp-$i", "r-1", "*", "s", t, "true"))
+      )
+      new Thread(task).start()
+      task
+    }
+    start.countDown()
+    val results = tasks.map(_.get(30, TimeUnit.SECONDS))
+    results.count(_.isRight) shouldBe 1
+    store.listRowPolicies("r-1") should have size 1
+  }
+
+  it should "rewrite a policy's names and definition in place" in withStore { store =>
+    store.upsertTenant(tenant)
+    store.upsertRole(role)
+    store.insertRowPolicy(RoleRowPolicy("rp-1", "r-1", "*", "S", "T", "true"))
+    store.replaceRowPolicy(RoleRowPolicy("rp-1", "r-1", "*", "s", "t", "x = 1")) shouldBe true
+    store.listRowPolicies("r-1") shouldBe List(RoleRowPolicy("rp-1", "r-1", "*", "s", "t", "x = 1"))
+    store.replaceRowPolicy(RoleRowPolicy("rp-9", "r-1", "*", "s", "t", "x = 1")) shouldBe false
+    store.insertColumnPolicy(RoleColumnPolicy("cp-1", "r-1", "*", "S", "T", "C", "deny", None))
+    val respelled = RoleColumnPolicy("cp-1", "r-1", "*", "s", "t", "c", "mask", Some("'x'"))
+    store.replaceColumnPolicy(respelled) shouldBe true
+    store.listColumnPolicies("r-1") shouldBe List(respelled)
+  }

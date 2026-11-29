@@ -139,6 +139,7 @@ class DecideRouteSpec extends AnyFlatSpec with Matchers:
       tenantCatalogs = _ => Set("acme_lake"),
       poolCatalog = _ => Some("acme_lake"),
       parentPoolsOf = _ => Nil,
+      tenantPolicies = _ => TenantPolicies(Nil, Nil),
       locations = new LocationRulesSource {
         def rulesFor(tenantId: String, userId: String): Either[String, LocationRules] =
           if throwLocations then throw new IllegalStateException("control plane down")

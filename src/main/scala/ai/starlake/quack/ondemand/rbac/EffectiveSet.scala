@@ -42,5 +42,17 @@ final case class EffectiveSet(
     restriction: Option[ai.starlake.quack.ondemand.auth.TokenRestriction] = None,
     // The roles granted to the user itself, as opposed to through a group (`roles` holds both).
     // Shown by the admin UI so its role editor adds and removes only these; no decision reads it.
-    directRoles: List[RbacRole] = Nil
-)
+    directRoles: List[RbacRole] = Nil,
+    // The owner's role and group lists, as the set held them before a token narrowed it (set by
+    // Attenuation, kept by every later attenuation; None when no token did). Row policy identity
+    // tokens (`${roles}`, `${groups}`) are filled from these: a token narrows grants, never the
+    // identity a policy sees, or a negative membership predicate would show the token rows its
+    // owner is refused.
+    policyRoles: Option[List[RbacRole]] = None,
+    policyGroups: Option[List[RbacGroup]] = None
+):
+  /** The roles a row policy's `${roles}` names: the owner's, whatever a token narrowed. */
+  def identityRoles: List[RbacRole] = policyRoles.getOrElse(roles)
+
+  /** The groups a row policy's `${groups}` names: the owner's, whatever a token narrowed. */
+  def identityGroups: List[RbacGroup] = policyGroups.getOrElse(groups)

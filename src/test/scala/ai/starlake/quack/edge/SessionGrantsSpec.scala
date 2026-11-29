@@ -76,6 +76,30 @@ class SessionGrantsSpec extends AnyFlatSpec with Matchers:
     gates.calls shouldBe 2
   }
 
+  it should "keep a restricted token's row policy identity its owner's after a refresh" in {
+    import ai.starlake.quack.ondemand.auth.TokenRestriction
+    import ai.starlake.quack.ondemand.rbac.Attenuation
+    import ai.starlake.quack.ondemand.state.RbacRole
+    val reader    = RbacRole("r-1", "acme", "reader")
+    val embargoed = RbacRole("r-2", "acme", "embargoed")
+    val token     = TokenRestriction.Unrestricted.copy(roles = Some(Set("reader")))
+    // The gates narrow the owner's current set by the token, as the supervisor's handshake does.
+    def asToken(owner: List[RbacRole]) =
+      ok(Attenuation.attenuatedBy(set(alice, "t").copy(roles = owner), token))
+    def filled(g: SessionGrants) = g
+      .current()
+      .map(ai.starlake.quack.edge.rls.RowPolicyIdentity.fill("'embargoed' NOT IN (${roles})", _))
+    val v     = new Versions
+    val gates = new Gates(() => asToken(List(reader)))
+    val g     = open(gates, v)
+    filled(g) shouldBe Right("'embargoed' NOT IN ('reader')")
+    // The owner is put under embargo: the refreshed session sees it, though its token never held it.
+    gates.next = () => asToken(List(reader, embargoed))
+    v.bump()
+    filled(g) shouldBe Right("'embargoed' NOT IN ('reader', 'embargoed')")
+    g.current().map(_.roles) shouldBe Right(List(reader))
+  }
+
   it should "be resolved again, once, after the generation moved while the version held" in {
     // A local change whose version read failed: only the generation moved.
     val v     = new Versions
@@ -187,6 +211,8 @@ class SessionGrantsSpec extends AnyFlatSpec with Matchers:
     val full = set(alice, "h").copy(
       roles = List(RbacRole("r-1", "acme", "reader")),
       groups = List(RbacGroup("g-1", "acme", "analysts")),
+      policyRoles = Some(List(RbacRole("r-1", "acme", "reader"))),
+      policyGroups = Some(List(RbacGroup("g-1", "acme", "analysts"))),
       permissions = List(RolePermission("p-1", "r-1", "*", "*", "*", "ALL")),
       poolPerms = List(PoolPermission("pp-1", "acme", userId = Some("u-1"))),
       columnPolicies = List(RoleColumnPolicy("c-1", "r-1", "*", "*", "t", "c", "deny", None)),
@@ -203,6 +229,8 @@ class SessionGrantsSpec extends AnyFlatSpec with Matchers:
     rb.claims shouldBe full.claims
     rb.roles shouldBe Nil
     rb.groups shouldBe Nil
+    rb.identityRoles shouldBe Nil
+    rb.identityGroups shouldBe Nil
     rb.permissions shouldBe Nil
     rb.poolPerms shouldBe Nil
     rb.columnPolicies shouldBe Nil

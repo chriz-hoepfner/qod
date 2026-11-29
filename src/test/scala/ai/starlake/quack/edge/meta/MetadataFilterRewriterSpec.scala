@@ -1013,3 +1013,154 @@ class MetadataFilterRewriterSpec extends AnyFlatSpec with Matchers:
         sql should endWith("USING SAMPLE 10%")
       case other => fail(s"expected Rewritten, got $other")
   }
+
+  // ---- row-count estimates withheld from row-policy holders -------------------------------
+  //
+  // `duckdb_tables().estimated_size` is DuckDB's whole-table row estimate: a row policy hides
+  // rows, so a principal holding one gets the column NULL, as MCP withholds counts
+  // (McpCatalogReach.countsRows). Fail closed like MCP: any row policy, whatever table it names.
+  // The other listings a non-superuser may call carry no cardinality (duckdb_columns(),
+  // duckdb_schemas(), duckdb_views() and the four information_schema views).
+
+  private def rowPolicy(table: String = "*") =
+    ai.starlake.quack.ondemand.state.RoleRowPolicy("rlp-1", "r-1", "*", "*", table, "region = 'EU'")
+
+  private def withRowPolicy(e: EffectiveSet): EffectiveSet = e.copy(rowPolicies = List(rowPolicy()))
+
+  private val WithheldEstimate = "REPLACE(CAST(NULL AS BIGINT) AS estimated_size)"
+
+  "row-count estimates" should "be NULL in a narrowed duckdb_tables() of a row-policy holder" in {
+    go(
+      "SELECT table_name, estimated_size FROM duckdb_tables()",
+      withRowPolicy(eff(tenantUser, grant("acme_tpch", "tpch1", "customer")))
+    ) match
+      case Rewritten(sql) =>
+        sql should include(WithheldEstimate)
+        sql should include("schema_name = 'tpch1' AND table_name = 'customer'")
+      case other => fail(s"expected Rewritten, got $other")
+  }
+
+  it should "stay in the listing of a principal without a row policy" in {
+    go(
+      "SELECT table_name, estimated_size FROM duckdb_tables()",
+      eff(tenantUser, grant("acme_tpch", "tpch1", "customer"))
+    ) match
+      case Rewritten(sql) => sql should not include "REPLACE"
+      case other          => fail(s"expected Rewritten, got $other")
+  }
+
+  it should "be NULL for a row-policy holder the filter does not narrow (*.*.* ALL)" in {
+    val e = withRowPolicy(eff(tenantUser, grant("*", "*", "*", "ALL")))
+    rw.narrows(e, ctx) shouldBe true
+    go("SELECT table_name, estimated_size FROM duckdb_tables()", e) match
+      case Rewritten(sql) =>
+        sql should include(WithheldEstimate)
+        // Not narrowed to grants: the listing keeps every catalog it had.
+        sql should not include "database_name"
+        sql should include(") duckdb_tables")
+      case other => fail(s"expected Rewritten, got $other")
+    // Listings without an estimate are left exactly as written.
+    go("SELECT * FROM information_schema.tables", e) shouldBe Passthrough
+    go("SELECT * FROM duckdb_views()", e) shouldBe Passthrough
+    go("SELECT * FROM duckdb_columns()", e) shouldBe Passthrough
+    go("SELECT * FROM tpch1.customer", e) shouldBe Passthrough
+    go("SHOW TABLES", e) shouldBe Passthrough
+  }
+
+  it should "be NULL for a row-policy holder with an explicit information_schema grant" in {
+    val e = withRowPolicy(
+      eff(tenantUser, grant("acme_tpch", "information_schema", "*"), grant("acme_tpch", "*", "*"))
+    )
+    go("SELECT * FROM duckdb_tables() t", e) match
+      case Rewritten(sql) =>
+        sql should include(WithheldEstimate)
+        sql should include(") t")
+      case other => fail(s"expected Rewritten, got $other")
+    go("SELECT * FROM information_schema.tables", e) shouldBe Passthrough
+  }
+
+  it should "be NULL wherever duckdb_tables() sits in a wildcard holder's statement" in {
+    val e = withRowPolicy(eff(tenantUser, grant("*", "*", "*", "ALL")))
+    go(
+      "WITH t AS (SELECT * FROM duckdb_tables()) SELECT (SELECT max(estimated_size) FROM " +
+        "duckdb_tables()) AS m FROM t UNION ALL SELECT estimated_size FROM duckdb_tables()",
+      e
+    ) match
+      case Rewritten(sql) =>
+        sql.split(java.util.regex.Pattern.quote(WithheldEstimate), -1).length - 1 shouldBe 3
+      case other => fail(s"expected Rewritten, got $other")
+  }
+
+  it should "refuse a wildcard holder's duckdb_tables it cannot rewrite" in {
+    val e = withRowPolicy(eff(tenantUser, grant("*", "*", "*", "ALL")))
+    go("SELECT * FROM duckdb_tables", e) shouldBe a[Denied]
+    go("SELECT * FROM main.duckdb_tables()", e) shouldBe a[Denied]
+    go("SELECT * FROM query('SELECT estimated_size FROM duckdb_tables()')", e) shouldBe a[Denied]
+    go(
+      "SELECT c_custkey FROM tpch1.customer ORDER BY (SELECT max(estimated_size) FROM " +
+        "duckdb_tables())",
+      e
+    ) shouldBe a[Denied]
+    go(
+      "CREATE TABLE tpch1.sizes AS SELECT estimated_size FROM duckdb_tables()",
+      e
+    ) shouldBe a[Denied]
+  }
+
+  it should "keep superusers' estimates" in {
+    go("SELECT * FROM duckdb_tables()", withRowPolicy(eff(superuser))) shouldBe Passthrough
+  }
+
+  it should "leave a wildcard holder's quack ATTACH sync working" in {
+    // The quack client's table sync (duckdb-quack's quack_table.cpp GetLoadQuery) is rewritten,
+    // its schema sync left alone: neither is denied.
+    val e = withRowPolicy(eff(tenantUser, grant("*", "*", "*", "ALL")))
+    go(
+      "SELECT schema_oid, sql, 'table'\nFROM duckdb_tables()\nUNION ALL\n" +
+        "SELECT schema_oid, view_name, 'view'\nFROM duckdb_views()",
+      e
+    ) match
+      case Rewritten(sql) =>
+        sql should include(WithheldEstimate)
+        sql should include("FROM duckdb_views()")
+      case other => fail(s"expected Rewritten, got $other")
+    go(
+      "WITH RECURSIVE schema_tree AS (SELECT oid, database_name, [schema_name] AS schema_path " +
+        "FROM duckdb_schemas() WHERE parent_schema_oid IS NULL UNION ALL SELECT nested.oid, " +
+        "nested.database_name, list_append(parent.schema_path, nested.schema_name) FROM " +
+        "duckdb_schemas() nested JOIN schema_tree parent ON nested.parent_schema_oid = parent.oid) " +
+        "SELECT oid, database_name, schema_path, current_database() FROM schema_tree",
+      e
+    ) shouldBe Passthrough
+  }
+
+  it should "read NULL on DuckDB, every other column kept in place" in {
+    val conn = java.sql.DriverManager.getConnection("jdbc:duckdb:")
+    try
+      val st = conn.createStatement()
+      st.execute("ATTACH ':memory:' AS acme_tpch")
+      st.execute("CREATE SCHEMA acme_tpch.tpch1")
+      st.execute("CREATE TABLE acme_tpch.tpch1.customer AS SELECT range AS id FROM range(10)")
+      def columns(sql: String): List[String] =
+        val md = st.executeQuery(s"SELECT * FROM ($sql) LIMIT 0").getMetaData
+        (1 to md.getColumnCount).map(md.getColumnName).toList
+      def estimate(sql: String): Option[Long] =
+        val rs = st.executeQuery(sql)
+        rs.next() shouldBe true
+        val v = rs.getLong("estimated_size")
+        Option.unless(rs.wasNull)(v)
+      val original =
+        "SELECT * FROM duckdb_tables() WHERE table_name = 'customer'"
+      estimate(original) shouldBe Some(10L)
+      List(
+        withRowPolicy(eff(tenantUser, grant("acme_tpch", "tpch1", "customer"))),
+        withRowPolicy(eff(tenantUser, grant("*", "*", "*", "ALL")))
+      ).foreach { e =>
+        go(original, e) match
+          case Rewritten(sql) =>
+            estimate(sql) shouldBe None
+            columns(sql) shouldBe columns(original)
+          case other => fail(s"expected Rewritten, got $other")
+      }
+    finally conn.close()
+  }

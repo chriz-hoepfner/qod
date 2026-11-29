@@ -423,6 +423,41 @@ final class PoolSupervisor(
       staffCache.put(username, CachedStaff(generation, loaded))
       loaded
 
+  /** A tenant's cached policies and the policy generation read before they were loaded. */
+  private final case class CachedTenantPolicies(
+      generation: Long,
+      policies: ai.starlake.quack.edge.authz.TenantPolicies
+  )
+
+  /** Every column and row policy of a tenant's roles, by tenant id: what the node decider keeps a
+    * rename from detaching (AuthzDecider, audit "Schema renames"). Cleared with the effective-set
+    * cache, so every RBAC mutation (a policy write included), a peer's qod_rbac and the snapshot
+    * refresh drop it, and served only under the generation it was loaded in, as `effectiveCache`.
+    */
+  private val tenantPolicyCache
+      : com.github.benmanes.caffeine.cache.Cache[String, CachedTenantPolicies] =
+    com.github.benmanes.caffeine.cache.Caffeine
+      .newBuilder()
+      .expireAfterWrite(java.time.Duration.ofSeconds(EffectiveCacheTtl.toSeconds))
+      .maximumSize(PoolSupervisor.EffectiveCacheMaxEntries)
+      .build[String, CachedTenantPolicies]()
+
+  /** The column and row policies of every role of `tenantId` (none for an unknown tenant). Reads
+    * the control plane on a miss; a store failure is thrown.
+    */
+  def tenantPolicies(tenantId: String): ai.starlake.quack.edge.authz.TenantPolicies =
+    val generation = policyVersions.generation
+    val cached     = tenantPolicyCache.getIfPresent(tenantId)
+    if cached != null && cached.generation == generation then cached.policies
+    else
+      val roles  = store.listRoles(tenantId)
+      val loaded = ai.starlake.quack.edge.authz.TenantPolicies(
+        roles.flatMap(r => store.listColumnPolicies(r.id)),
+        roles.flatMap(r => store.listRowPolicies(r.id))
+      )
+      tenantPolicyCache.put(tenantId, CachedTenantPolicies(generation, loaded))
+      loaded
+
   /** Drop every cached `EffectiveSet` and reload the tenants' policy versions and the users' S3
     * credentials, without broadcasting. Used by [[restore]] and by peer notification handlers:
     * broadcasting from those paths would echo forever across replicas. Every RBAC mutator (the
@@ -448,6 +483,7 @@ final class PoolSupervisor(
     policyVersions.advance()
     effectiveCache.invalidateAll()
     staffCache.invalidateAll()
+    tenantPolicyCache.invalidateAll()
     policyVersions.publish(versions)
     userS3.publish(credentials)
 
@@ -2485,15 +2521,20 @@ final class PoolSupervisor(
   def listSuperusers(): List[RbacUser] =
     store.listSuperusers()
 
+  /** The owner lookups below read the control plane, never [[rbacResolver]]: `TenantScopeCheck`
+    * admits an id these answer None for (so that the handler answers 404), and the replica's cache
+    * can lack a row the store holds (a `restore()` in progress, a peer's NOTIFY not yet arrived),
+    * which would let another tenant's admin reach the mutation of a persisted row.
+    */
   def tenantForRole(roleId: String): Option[String] =
-    rbacResolver.role(roleId).map(_.tenantId)
+    store.getRole(roleId).map(_.tenantId)
 
   def tenantForGroup(groupId: String): Option[String] =
-    rbacResolver.group(groupId).map(_.tenantId)
+    store.getGroup(groupId).map(_.tenantId)
 
   /** Resolve a role-permission id to its owning tenant via the parent role. */
   def tenantForRolePermission(id: String): Option[String] =
-    store.getRolePermission(id).flatMap(p => rbacResolver.role(p.roleId).map(_.tenantId))
+    store.getRolePermission(id).flatMap(p => tenantForRole(p.roleId))
 
   def tenantForPoolPermission(id: String): Option[String] =
     store.getPoolPermission(id).map(_.tenantId)
@@ -4987,7 +5028,7 @@ final class PoolSupervisor(
 
   def deleteRole(id: String): IO[Either[SupervisorError, Unit]] = IO.blocking {
     withCacheRecovery("deleteRole") {
-      rbacResolver.role(id) match
+      store.getRole(id) match
         case None    => Left(SupervisorError.NotFound(s"role not found: $id"))
         case Some(_) =>
           builtinRoleError(id) match
@@ -5018,7 +5059,7 @@ final class PoolSupervisor(
             s"verb must be one of ${RolePermission.ValidVerbs.mkString(", ")}"
           )
         )
-      else if rbacResolver.role(roleId).isEmpty then
+      else if store.getRole(roleId).isEmpty then
         Left(SupervisorError.NotFound(s"role not found: $roleId"))
       else if builtin.isDefined then Left(builtin.get)
       else
@@ -5051,27 +5092,15 @@ final class PoolSupervisor(
     * `TenantScopeCheck` to refuse cross-tenant calls without a separate join.
     */
   def tenantForColumnPolicy(id: String): Option[String] =
-    store.getColumnPolicy(id).flatMap(p => rbacResolver.role(p.roleId).map(_.tenantId))
+    store.getColumnPolicy(id).flatMap(p => tenantForRole(p.roleId))
 
-  /** A policy's catalog, schema or table left blank matches no table (`PolicyCoverage.covers`
-    * compares names; only "*" is a wildcard), so the policy would be stored and never apply: a mask
-    * or row filter its author believes in force. Refused at create and during manifest validation
-    * before persistence.
+  /** A policy's catalog, schema or table left blank (after trim) matches no table
+    * (`PolicyCoverage.covers` compares names; only "*" is a wildcard), so the policy would be
+    * stored and never apply: a mask or row filter its author believes in force. Column policies are
+    * judged by `ColumnPolicyDefinition` and row policies by `RowPolicyDefinition`, each shared by
+    * the interactive create and by the manifest validation of both imports (the full one and the
+    * RBAC-only one), which refuses before anything is written.
     */
-  private def blankPolicyScopeError(
-      catalogName: String,
-      schemaName: String,
-      tableName: String
-  ): Option[SupervisorError] =
-    val blank =
-      List("catalogName" -> catalogName, "schemaName" -> schemaName, "tableName" -> tableName)
-        .collect { case (field, v) if v.trim.isEmpty => field }
-    Option.when(blank.nonEmpty)(
-      SupervisorError.InvalidArgument(
-        s"${blank.mkString(", ")} must not be blank: a blank name matches no table (use '*' to match every one)"
-      )
-    )
-
   def createColumnPolicy(
       roleId: String,
       catalogName: String,
@@ -5109,10 +5138,71 @@ final class PoolSupervisor(
           )
         )
         .flatMap(policy => maskTypeError(policy).toLeft(policy))
-        .map { policy =>
-          val persisted = store.insertColumnPolicy(policy)
-          invalidateEffectiveCache()
-          persisted
+        .flatMap { policy =>
+          store.insertColumnPolicyIfScopeFree(policy).left.map(p => scopeTaken(p.id)).map {
+            persisted =>
+              invalidateEffectiveCache()
+              persisted
+          }
+        }
+    }
+  }
+
+  /** The refusal of a policy create whose names fold to those of the role's policy `existingId`
+    * ([[rbac.PolicyScope]]): the node would apply both, row policies combined with OR.
+    */
+  private def scopeTaken(existingId: String): SupervisorError =
+    SupervisorError.PolicyExists(
+      s"the role already holds policy $existingId on the same names as DuckDB binds them " +
+        s"(ASCII letters folded): update or delete $existingId instead"
+    )
+
+  /** [[updateColumnPolicy]] that also writes the policy's names as given, which must fold to the
+    * stored ones ([[rbac.PolicyScope]]): a `CREATE OR REPLACE` spelling the column in another ASCII
+    * case rewrites the one policy, spelled the new way.
+    */
+  def replaceColumnPolicy(
+      id: String,
+      catalogName: String,
+      schemaName: String,
+      tableName: String,
+      columnName: String,
+      action: String,
+      transformSql: Option[String]
+  ): IO[Either[SupervisorError, Unit]] = IO.blocking {
+    withCacheRecovery("replaceColumnPolicy") {
+      store
+        .getColumnPolicy(id)
+        .toRight(SupervisorError.NotFound(s"column policy $id not found"))
+        .flatMap { existing =>
+          val respelled = existing.copy(
+            catalogName = catalogName,
+            schemaName = schemaName,
+            tableName = tableName,
+            columnName = columnName,
+            action = action
+          )
+          builtinRoleError(existing.roleId)
+            .orElse(
+              Option.when(rbac.PolicyScope.of(respelled) != rbac.PolicyScope.of(existing))(
+                SupervisorError.InvalidArgument(s"column policy $id covers another column")
+              )
+            )
+            .toLeft(())
+            .flatMap { _ =>
+              ai.starlake.quack.edge.cls.ColumnPolicyDefinition
+                .validate(catalogName, schemaName, tableName, columnName, action, transformSql)
+                .left
+                .map(SupervisorError.InvalidArgument.apply)
+                .map(canonical => respelled.copy(transformSql = canonical))
+                .flatMap(policy => maskTypeError(policy).toLeft(policy))
+            }
+        }
+        .flatMap { policy =>
+          if store.replaceColumnPolicy(policy) then
+            invalidateEffectiveCache()
+            Right(())
+          else Left(SupervisorError.NotFound(s"column policy $id not found"))
         }
     }
   }
@@ -5175,7 +5265,7 @@ final class PoolSupervisor(
   // ---------- RBAC: row policies ----------
 
   def tenantForRowPolicy(id: String): Option[String] =
-    store.getRowPolicy(id).flatMap(p => rbacResolver.role(p.roleId).map(_.tenantId))
+    store.getRowPolicy(id).flatMap(p => tenantForRole(p.roleId))
 
   def createRowPolicy(
       roleId: String,
@@ -5185,26 +5275,72 @@ final class PoolSupervisor(
       predicateSql: String
   ): IO[Either[SupervisorError, state.RoleRowPolicy]] = IO.blocking {
     withCacheRecovery("createRowPolicy") {
-      builtinRoleError(roleId).orElse(
-        blankPolicyScopeError(catalogName, schemaName, tableName)
-      ) match
-        case Some(err) => Left(err)
-        case None      =>
-          ai.starlake.quack.edge.rls.RowPredicateValidator.validate(predicateSql) match
-            case ai.starlake.quack.edge.rls.RowPredicateValidator.Invalid(reason) =>
-              Left(SupervisorError.InvalidArgument(s"invalid predicateSql: $reason"))
-            case ai.starlake.quack.edge.rls.RowPredicateValidator.Valid(canon) =>
-              val p = state.RoleRowPolicy(
-                id = newId("rp"),
-                roleId = roleId,
-                catalogName = catalogName,
-                schemaName = schemaName,
-                tableName = tableName,
-                predicateSql = canon
+      builtinRoleError(roleId)
+        .toLeft(())
+        .flatMap { _ =>
+          ai.starlake.quack.edge.rls.RowPolicyDefinition
+            .validate(catalogName, schemaName, tableName, predicateSql)
+            .left
+            .map(SupervisorError.InvalidArgument.apply)
+        }
+        .map { canon =>
+          state.RoleRowPolicy(
+            id = newId("rp"),
+            roleId = roleId,
+            catalogName = catalogName,
+            schemaName = schemaName,
+            tableName = tableName,
+            predicateSql = canon
+          )
+        }
+        .flatMap { p =>
+          store.insertRowPolicyIfScopeFree(p).left.map(e => scopeTaken(e.id)).map { persisted =>
+            invalidateEffectiveCache()
+            persisted
+          }
+        }
+    }
+  }
+
+  /** [[updateRowPolicy]] that also writes the policy's names as given, which must fold to the
+    * stored ones ([[rbac.PolicyScope]]): a `CREATE OR REPLACE` spelling the table in another ASCII
+    * case rewrites the one policy, spelled the new way.
+    */
+  def replaceRowPolicy(
+      id: String,
+      catalogName: String,
+      schemaName: String,
+      tableName: String,
+      predicateSql: String
+  ): IO[Either[SupervisorError, Unit]] = IO.blocking {
+    withCacheRecovery("replaceRowPolicy") {
+      store
+        .getRowPolicy(id)
+        .toRight(SupervisorError.NotFound(s"row policy $id not found"))
+        .flatMap { existing =>
+          val respelled =
+            existing.copy(catalogName = catalogName, schemaName = schemaName, tableName = tableName)
+          builtinRoleError(existing.roleId)
+            .orElse(
+              Option.when(rbac.PolicyScope.of(respelled) != rbac.PolicyScope.of(existing))(
+                SupervisorError.InvalidArgument(s"row policy $id covers another table")
               )
-              val persisted = store.insertRowPolicy(p)
-              invalidateEffectiveCache()
-              Right(persisted)
+            )
+            .toLeft(())
+            .flatMap { _ =>
+              ai.starlake.quack.edge.rls.RowPredicateValidator.validate(predicateSql) match
+                case ai.starlake.quack.edge.rls.RowPredicateValidator.Invalid(reason) =>
+                  Left(SupervisorError.InvalidArgument(s"invalid predicateSql: $reason"))
+                case ai.starlake.quack.edge.rls.RowPredicateValidator.Valid(canon) =>
+                  Right(respelled.copy(predicateSql = canon))
+            }
+        }
+        .flatMap { policy =>
+          if store.replaceRowPolicy(policy) then
+            invalidateEffectiveCache()
+            Right(())
+          else Left(SupervisorError.NotFound(s"row policy $id not found"))
+        }
     }
   }
 
@@ -5262,7 +5398,7 @@ final class PoolSupervisor(
 
   def deleteGroup(id: String): IO[Either[SupervisorError, Unit]] = IO.blocking {
     withCacheRecovery("deleteGroup") {
-      rbacResolver.group(id) match
+      store.getGroup(id) match
         case None    => Left(SupervisorError.NotFound(s"group not found: $id"))
         case Some(_) =>
           builtinGroupError(id) match
@@ -5296,13 +5432,14 @@ final class PoolSupervisor(
     store.setGroupExternalId(id, externalId)
 
   def listRolesForGroup(groupId: String): List[RbacRole] =
-    rbacResolver.rolesForGroup(groupId).toList.flatMap(rbacResolver.role).sortBy(_.name)
+    val graph = rbacResolver.graph
+    graph.rolesForGroup(groupId).toList.flatMap(graph.role).sortBy(_.name)
 
   // ---------- RBAC: memberships ----------
 
   def addUserRole(userId: String, roleId: String): IO[Either[SupervisorError, Unit]] = IO.blocking {
     withCacheRecovery("addUserRole") {
-      membershipCheck(userId, roleId, rbacResolver.role(_), _.tenantId, "role") match
+      membershipCheck(userId, roleId, store.getRole(_), _.tenantId, "role") match
         case Some(err) => Left(err)
         case None      =>
           store.addUserRole(userId, roleId)
@@ -5323,7 +5460,7 @@ final class PoolSupervisor(
   def addUserGroup(userId: String, groupId: String): IO[Either[SupervisorError, Unit]] =
     IO.blocking {
       withCacheRecovery("addUserGroup") {
-        membershipCheck(userId, groupId, rbacResolver.group(_), _.tenantId, "group") match
+        membershipCheck(userId, groupId, store.getGroup(_), _.tenantId, "group") match
           case Some(err) => Left(err)
           case None      =>
             store.addUserGroup(userId, groupId)
@@ -5353,7 +5490,7 @@ final class PoolSupervisor(
       externalId: Option[Option[String]]
   ): IO[Either[SupervisorError, Unit]] = IO.blocking {
     withCacheRecovery("setGroupState") {
-      rbacResolver.group(groupId) match
+      store.getGroup(groupId) match
         case None    => Left(SupervisorError.NotFound(s"group not found: $groupId"))
         case Some(g) =>
           store.atomically {
@@ -5378,7 +5515,7 @@ final class PoolSupervisor(
   def addGroupRole(groupId: String, roleId: String): IO[Either[SupervisorError, Unit]] =
     IO.blocking {
       withCacheRecovery("addGroupRole") {
-        (rbacResolver.group(groupId), rbacResolver.role(roleId)) match
+        (store.getGroup(groupId), store.getRole(roleId)) match
           case (None, _) => Left(SupervisorError.NotFound(s"group not found: $groupId"))
           case (_, None) => Left(SupervisorError.NotFound(s"role not found: $roleId"))
           case (Some(g), Some(r)) if g.tenantId != r.tenantId =>
@@ -5475,7 +5612,7 @@ final class PoolSupervisor(
             )
             .orElse(
               groupId.flatMap(g =>
-                if rbacResolver.group(g).isDefined then None
+                if store.getGroup(g).isDefined then None
                 else Some(SupervisorError.NotFound(s"group not found: $g"))
               )
             )
@@ -5485,7 +5622,7 @@ final class PoolSupervisor(
               // every pool.
               val ok = userId match
                 case Some(u) => store.getUserById(u).exists(_.tenant.contains(tenantId))
-                case None    => groupId.flatMap(rbacResolver.group).exists(_.tenantId == tenantId)
+                case None    => groupId.flatMap(store.getGroup).exists(_.tenantId == tenantId)
               if ok then None
               else
                 Some(
@@ -5655,69 +5792,88 @@ final class PoolSupervisor(
                     //    superuser here only because the kind arm above refused every tenant-less
                     //    row whose kind is not admin. Claims are copied in after the cache lookup
                     //    (never part of the effective-set cache key).
-                    val eff =
+                    val resolved =
                       if user.tenant.isEmpty then
-                        ai.starlake.quack.ondemand.rbac.EffectiveSet(user, Nil, Nil, Nil, Nil)
-                      else
-                        effectiveSetForUser(user.id, req.jwtRoles, req.jwtGroups).getOrElse(
-                          ai.starlake.quack.ondemand.rbac.EffectiveSet(user, Nil, Nil, Nil, Nil)
+                        Some(ai.starlake.quack.ondemand.rbac.EffectiveSet(user, Nil, Nil, Nil, Nil))
+                      else effectiveSetForUser(user.id, req.jwtRoles, req.jwtGroups)
+                    resolved match
+                      case None =>
+                        // The row went away between identification and resolution. An empty
+                        // set in its place would let an opa tenant's OPA decide without the
+                        // user's memberships; refuse as for an unknown user instead.
+                        logger.warn(
+                          s"handshake refused: user '$username' disappeared before its effective " +
+                            s"set was resolved (tenant '${key.tenant}')"
                         )
-                    // A PAT's scope narrows a tenant principal before gate 4, so an opa
-                    // tenant's connect decision sees only the token's roles. Never applied to
-                    // the superuser set (empty, and never narrowed).
-                    val effC =
-                      if user.tenant.isEmpty then eff.copy(claims = req.jwtClaims)
-                      else
-                        ai.starlake.quack.ondemand.rbac.Attenuation
-                          .attenuatedBy(eff.copy(claims = req.jwtClaims), req.restriction)
-                    val authorized = ai.starlake.quack.ondemand.rbac.AuthorizedHandshake(
-                      poolKey = key,
-                      tenantId = tenantRow.id,
-                      poolId = poolId,
-                      user = user,
-                      effectiveSet = effC
-                    )
-                    // 4. Pool-access check. A branch pool (Epic 1) is never granted directly:
-                    //    it inherits connect permission from ANY pool of its parent tenant-db.
-                    //    An opa tenant ignores grants entirely: its OPA decides.
-                    def grantedOn(pid: String): Boolean =
-                      effC.poolPerms
-                        .exists(p => p.tenantId == tenantRow.id && p.poolId.forall(_ == pid))
-                    // Unwired: fail closed, anything but exactly `qod` counts as opa. This
-                    // fallback only ever sees the TENANT's own explicit mode -- it has no access
-                    // to the manager-wide ACL default (QOD_ACL_MODE), so a tenant with mode=None
-                    // on a manager whose default is opa reads as qod here while unwired. Main
-                    // always calls wireOpa(...) before either edge starts accepting connections,
-                    // so in production this branch is unreachable; it only fires for a bare
-                    // PoolSupervisor built directly in a test.
-                    val isOpaTenant = opaAccess
-                      .map(_.isOpa(tenantRow))
-                      .getOrElse(
-                        tenantRow.acl.mode.exists(_ != ai.starlake.quack.model.TenantAcl.Qod)
-                      )
-                    if user.tenant.isEmpty then Right(authorized)
-                    else if isOpaTenant then
-                      opaAccess match
-                        case None =>
-                          Left(
-                            HandshakeDenial.Unavailable(
-                              "OPA authorization is not wired on this manager"
-                            )
-                          )
-                        case Some(o) =>
-                          o.connect(tenantRow, key, parentPoolNamesOf(key), user, effC, req.edge)
-                            .map(_ => authorized)
-                    else
-                      val poolOk = grantedOn(poolId) ||
-                        (ai.starlake.quack.ondemand.branch.BranchNames.isBranchPool(key.pool) &&
-                          parentPoolIdsOf(tenantRow.id, key.tenantDb).exists(grantedOn))
-                      if poolOk then Right(authorized)
-                      else
                         Left(
                           HandshakeDenial.Denied(
-                            s"user '$username' has no access to pool '${key.tenant}/${key.pool}'"
+                            s"user '$username' is not registered in tenant '${key.tenant}'"
                           )
                         )
+                      case Some(eff) =>
+                        // A PAT's scope narrows a tenant principal before gate 4, so an opa
+                        // tenant's connect decision sees only the token's roles. Never applied to
+                        // the superuser set (empty, and never narrowed).
+                        val effC =
+                          if user.tenant.isEmpty then eff.copy(claims = req.jwtClaims)
+                          else
+                            ai.starlake.quack.ondemand.rbac.Attenuation
+                              .attenuatedBy(eff.copy(claims = req.jwtClaims), req.restriction)
+                        val authorized = ai.starlake.quack.ondemand.rbac.AuthorizedHandshake(
+                          poolKey = key,
+                          tenantId = tenantRow.id,
+                          poolId = poolId,
+                          user = user,
+                          effectiveSet = effC
+                        )
+                        // 4. Pool-access check. A branch pool (Epic 1) is never granted directly:
+                        //    it inherits connect permission from ANY pool of its parent tenant-db.
+                        //    An opa tenant ignores grants entirely: its OPA decides.
+                        def grantedOn(pid: String): Boolean =
+                          effC.poolPerms
+                            .exists(p => p.tenantId == tenantRow.id && p.poolId.forall(_ == pid))
+                        // Unwired: fail closed, anything but exactly `qod` counts as opa. This
+                        // fallback only ever sees the TENANT's own explicit mode -- it has no
+                        // access to the manager-wide ACL default (QOD_ACL_MODE), so a tenant with
+                        // mode=None on a manager whose default is opa reads as qod here while
+                        // unwired. Main always calls wireOpa(...) before either edge starts
+                        // accepting connections, so in production this branch is unreachable; it
+                        // only fires for a bare PoolSupervisor built directly in a test.
+                        val isOpaTenant = opaAccess
+                          .map(_.isOpa(tenantRow))
+                          .getOrElse(
+                            tenantRow.acl.mode.exists(_ != ai.starlake.quack.model.TenantAcl.Qod)
+                          )
+                        if user.tenant.isEmpty then Right(authorized)
+                        else if isOpaTenant then
+                          opaAccess match
+                            case None =>
+                              Left(
+                                HandshakeDenial.Unavailable(
+                                  "OPA authorization is not wired on this manager"
+                                )
+                              )
+                            case Some(o) =>
+                              o.connect(
+                                tenantRow,
+                                key,
+                                parentPoolNamesOf(key),
+                                user,
+                                effC,
+                                req.edge
+                              ).map(_ => authorized)
+                        else
+                          val poolOk = grantedOn(poolId) ||
+                            (ai.starlake.quack.ondemand.branch.BranchNames.isBranchPool(key.pool) &&
+                              parentPoolIdsOf(tenantRow.id, key.tenantDb).exists(grantedOn))
+                          if poolOk then Right(authorized)
+                          else
+                            Left(
+                              HandshakeDenial.Denied(
+                                s"user '$username' has no access to pool " +
+                                  s"'${key.tenant}/${key.pool}'"
+                              )
+                            )
               case None =>
                 Left(
                   HandshakeDenial.Denied(s"pool '${key.pool}' not found in tenant '${key.tenant}'")
@@ -5753,22 +5909,26 @@ final class PoolSupervisor(
       jwtGroups: Set[String]
   ): Option[ai.starlake.quack.ondemand.rbac.EffectiveSet] =
     store.getUserById(userId).map { u =>
+      // One generation of the cached graph for the whole closure: a restore() or a mutation
+      // publishing a new graph meanwhile cannot leave this principal with a role's table grant
+      // and without the group-derived role whose row filter, column deny or mask goes with it.
+      val graph              = rbacResolver.graph
       val directRoleIdsLocal = store.listDirectRolesForUser(u.id).toSet
       val groupIdsLocal      = store.listGroupsForUser(u.id).toSet
       // JWT-claim resolution. Only tenant-scoped users carry a tenant id; superusers bypass
       // per-statement validation upstream, so the union is a no-op for them.
-      val jwtRoleIds  = u.tenant.toSet.flatMap(t => rbacResolver.rolesByNamesInTenant(t, jwtRoles))
+      val jwtRoleIds  = u.tenant.toSet.flatMap(t => graph.rolesByNamesInTenant(t, jwtRoles))
       val jwtGroupIds =
-        u.tenant.toSet.flatMap(t => rbacResolver.groupsByNamesInTenant(t, jwtGroups))
+        u.tenant.toSet.flatMap(t => graph.groupsByNamesInTenant(t, jwtGroups))
       val directRoleIds  = directRoleIdsLocal ++ jwtRoleIds
       val groupIds       = groupIdsLocal ++ jwtGroupIds
-      val viaGroups      = groupIds.flatMap(rbacResolver.rolesForGroup)
+      val viaGroups      = groupIds.flatMap(graph.rolesForGroup)
       val allRoleIds     = directRoleIds ++ viaGroups
-      val effRoles       = allRoleIds.flatMap(rbacResolver.role).toList.sortBy(_.name)
-      val effGroups      = groupIds.flatMap(rbacResolver.group).toList.sortBy(_.name)
-      val effPerms       = rbacResolver.permissionsForRoles(allRoleIds)
+      val effRoles       = allRoleIds.flatMap(graph.role).toList.sortBy(_.name)
+      val effGroups      = groupIds.flatMap(graph.group).toList.sortBy(_.name)
+      val effPerms       = graph.permissionsForRoles(allRoleIds)
       val directPools    = store.listPoolPermissionsForUser(u.id)
-      val viaGroupPools  = groupIds.toList.flatMap(rbacResolver.poolPermissionsForGroup)
+      val viaGroupPools  = groupIds.toList.flatMap(graph.poolPermissionsForGroup)
       val columnPolicies = allRoleIds.toList.flatMap(store.listColumnPolicies)
       val rowPolicies    = allRoleIds.toList.flatMap(store.listRowPolicies)
       ai.starlake.quack.ondemand.rbac.EffectiveSet(
@@ -5779,7 +5939,7 @@ final class PoolSupervisor(
         directPools ++ viaGroupPools,
         columnPolicies,
         rowPolicies,
-        directRoles = directRoleIdsLocal.toList.flatMap(rbacResolver.role).sortBy(_.name)
+        directRoles = directRoleIdsLocal.toList.flatMap(graph.role).sortBy(_.name)
       )
     }
 
@@ -5795,23 +5955,24 @@ final class PoolSupervisor(
       val rolesByU  = store.listDirectRolesByUsers(ids)
       val groupsByU = store.listGroupsByUsers(ids)
       val poolsByU  = store.listPoolPermissionsByUsers(ids)
+      val graph     = rbacResolver.graph
       users.iterator.map { u =>
         val directRoleIds = rolesByU.getOrElse(u.id, Set.empty)
         val groupIds      = groupsByU.getOrElse(u.id, Set.empty)
-        val viaGroups     = groupIds.flatMap(rbacResolver.rolesForGroup)
+        val viaGroups     = groupIds.flatMap(graph.rolesForGroup)
         val allRoleIds    = directRoleIds ++ viaGroups
-        val effRoles      = allRoleIds.flatMap(rbacResolver.role).toList.sortBy(_.name)
-        val effGroups     = groupIds.flatMap(rbacResolver.group).toList.sortBy(_.name)
-        val effPerms      = rbacResolver.permissionsForRoles(allRoleIds)
+        val effRoles      = allRoleIds.flatMap(graph.role).toList.sortBy(_.name)
+        val effGroups     = groupIds.flatMap(graph.group).toList.sortBy(_.name)
+        val effPerms      = graph.permissionsForRoles(allRoleIds)
         val directPools   = poolsByU.getOrElse(u.id, Nil)
-        val viaGroupPools = groupIds.toList.flatMap(rbacResolver.poolPermissionsForGroup)
+        val viaGroupPools = groupIds.toList.flatMap(graph.poolPermissionsForGroup)
         u.id -> ai.starlake.quack.ondemand.rbac.EffectiveSet(
           u,
           effRoles,
           effGroups,
           effPerms,
           directPools ++ viaGroupPools,
-          directRoles = directRoleIds.toList.flatMap(rbacResolver.role).sortBy(_.name)
+          directRoles = directRoleIds.toList.flatMap(graph.role).sortBy(_.name)
         )
       }.toMap
 
