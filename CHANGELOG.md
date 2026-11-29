@@ -29,7 +29,11 @@
   policies or two such column policies. Names differing in a non-ASCII letter's case (`"Clés"`,
   `"clÉs"`) stay two policies, as they are two tables to DuckDB. Boot prints one stderr `WARN:`
   line per role already holding such policies, naming tenant, role and policy ids: all of them
-  apply until all but one are dropped (by id, or with one `CREATE OR REPLACE`).
+  apply until all but one are dropped (by id, or with one `CREATE OR REPLACE`). The dialect's
+  table grants follow the same rule: `REVOKE ... ON <table>` spelled in another case than the
+  `GRANT` removes every grant of that verb whose names fold alike (it answered `revoked 0` and
+  left the grant in place), and a `GRANT` so spelled answers `grant already present` instead of
+  adding a second row.
 
 - **A table's snapshot list holds all of its commits** (#313). `GET
   /api/catalog/tenant/<t>/database/<db>/snapshots?table=<schema>.<table>` left out every snapshot

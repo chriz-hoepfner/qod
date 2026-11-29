@@ -387,6 +387,40 @@ class AdminStatementExecutorSpec extends AnyFlatSpec with Matchers:
       case Left(RouterFailure.NotFound(reason)) => reason should include("unknown_role")
       case other                                => fail(s"expected NotFound, got $other")
 
+  // Grants match tables as DuckDB binds names (ASCII letters folded): a GRANT or REVOKE spelled in
+  // another case names the stored grant, so a revoke removes it and a grant adds no second row.
+  it should "match a stored grant by folded names on GRANT and REVOKE" in:
+    val (sup, store, exec) = setup()
+    run(exec, sup, "CREATE ROLE analyst").isRight shouldBe true
+    run(exec, sup, "GRANT SELECT ON Tpch.Main.Orders TO ROLE analyst").isRight shouldBe true
+    val role = sup.listRoles(tenantId(sup)).find(_.name == "analyst").get
+    run(exec, sup, "GRANT SELECT ON tpch.main.orders TO ROLE analyst") match
+      case Right(qr) => readAll(qr) shouldBe List(List(Some("ok"), Some("grant already present")))
+      case other     => fail(s"expected rows, got $other")
+    sup.listRolePermissions(role.id) should have size 1
+    // Stored before writes folded names: both count, and one REVOKE removes both.
+    store.insertRolePermission(
+      ai.starlake.quack.ondemand.state
+        .RolePermission("p-x", role.id, "TPCH", "MAIN", "ORDERS", "RO")
+    )
+    // A non-ASCII letter of another case is another table, and the wildcard stays literal.
+    run(exec, sup, "GRANT SELECT ON tpch.main.\"Ordré\" TO ROLE analyst").isRight shouldBe true
+    run(exec, sup, "GRANT SELECT ON tpch.main.\"OrdrÉ\" TO ROLE analyst").isRight shouldBe true
+    run(exec, sup, "GRANT SELECT ON *.main.orders TO ROLE analyst").isRight shouldBe true
+    sup.listRolePermissions(role.id) should have size 5
+    run(exec, sup, "REVOKE DDL ON TPCH.main.Orders FROM ROLE analyst") match
+      case Right(qr) => readAll(qr) shouldBe List(List(Some("ok"), Some("revoked 0")))
+      case other     => fail(s"expected rows, got $other")
+    run(exec, sup, "REVOKE SELECT ON tpch.MAIN.orders FROM ROLE analyst") match
+      case Right(qr) => readAll(qr) shouldBe List(List(Some("ok"), Some("revoked 2")))
+      case other     => fail(s"expected rows, got $other")
+    sup.listRolePermissions(role.id).map(_.tableName).sorted shouldBe
+      List("OrdrÉ", "Ordré", "orders")
+    run(exec, sup, "REVOKE ALL ON tpch.main.\"ORDRÉ\" FROM ROLE analyst") match
+      case Right(qr) => readAll(qr) shouldBe List(List(Some("ok"), Some("revoked 1")))
+      case other     => fail(s"expected rows, got $other")
+    sup.listRolePermissions(role.id).map(_.tableName).sorted shouldBe List("Ordré", "orders")
+
   "membership" should "wire user-role, group-role, and user-group edges" in:
     val (sup, store, exec) = setup()
     val tid                = tenantId(sup)

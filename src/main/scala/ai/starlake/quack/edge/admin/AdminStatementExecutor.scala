@@ -367,10 +367,10 @@ final class AdminStatementExecutor(
           case Left(f)  => IO.pure(Left(f))
           case Right(r) =>
             IO.blocking(supervisor.listRolePermissions(r.id)).flatMap { perms =>
-              val dup = perms.exists(p =>
-                p.catalogName == ref.catalog && p.schemaName == ref.schema &&
-                  p.tableName == ref.table && p.verb == verb
-              )
+              // A grant matches tables as DuckDB binds names (ASCII letters folded), so one spelled
+              // in another case is the same grant: no second row.
+              val key = PolicyScope.rowKey(ref.catalog, ref.schema, ref.table)
+              val dup = perms.exists(p => PolicyScope.of(p) == key && p.verb == verb)
               if dup then IO.pure(Right(AdminResults.ok(s"grant already present")))
               else
                 mut(
@@ -398,10 +398,11 @@ final class AdminStatementExecutor(
           case Left(f)  => IO.pure(Left(f))
           case Right(r) =>
             IO.blocking(supervisor.listRolePermissions(r.id)).flatMap { perms =>
-              val matches = perms.filter(p =>
-                p.catalogName == ref.catalog && p.schemaName == ref.schema &&
-                  p.tableName == ref.table && verbOpt.forall(_ == p.verb)
-              )
+              // Every grant whose names fold to the table's covers it, so all of them go; none
+              // found answers "revoked 0", never a success that leaves a grant in place.
+              val key     = PolicyScope.rowKey(ref.catalog, ref.schema, ref.table)
+              val matches =
+                perms.filter(p => PolicyScope.of(p) == key && verbOpt.forall(_ == p.verb))
               matches
                 .foldLeft(IO.pure(Right(()): Either[RouterFailure, Unit])) { (acc, p) =>
                   acc.flatMap {

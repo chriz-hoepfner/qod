@@ -1,6 +1,6 @@
 package ai.starlake.quack.ondemand.rbac
 
-import ai.starlake.quack.ondemand.state.{RoleColumnPolicy, RoleRowPolicy}
+import ai.starlake.quack.ondemand.state.{RoleColumnPolicy, RolePermission, RoleRowPolicy}
 import ai.starlake.sql.IdentifierFold
 
 /** When two policies of one role cover the same objects. The node matches a policy's catalog,
@@ -21,6 +21,9 @@ object PolicyScope:
     List(catalog, schema, table, column).map(IdentifierFold.fold)
 
   def of(p: RoleRowPolicy): List[String] = rowKey(p.catalogName, p.schemaName, p.tableName)
+
+  /** The scope key of a table grant, which matches tables as a row policy does. */
+  def of(p: RolePermission): List[String] = rowKey(p.catalogName, p.schemaName, p.tableName)
 
   def of(p: RoleColumnPolicy): List[String] =
     columnKey(p.catalogName, p.schemaName, p.tableName, p.columnName)
