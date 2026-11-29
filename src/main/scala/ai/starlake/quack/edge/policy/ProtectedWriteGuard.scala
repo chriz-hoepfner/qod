@@ -261,8 +261,8 @@ final class ProtectedWriteGuard(
                   .sortBy(names)
                   .find(t => covers(rowKeys, t) || covers(colKeys, t))
             // Owner ruling D27: read-side policies cannot validate a write aimed at a table
-            // the principal's row policy covers would reach the rows the policy hides. Only a
-            // plain INSERT of new rows is let through.
+            // the principal's row policy covers would reach the rows the policy hides. A plain
+            // INSERT of new rows is let through to the node, which refuses it too.
             val rowTarget =
               if DirectWrites.plainInsert(ast) then None
               else writes.find(t => covers(rowKeys, t))
@@ -407,8 +407,7 @@ final class ProtectedWriteGuard(
 
   private def rowWriteDeny(table: String): String =
     s"access denied: $table is protected by a row policy, and writes to a row-policy table are " +
-      "refused: UPDATE, DELETE, MERGE, TRUNCATE, an upsert or RETURNING; only a plain INSERT of " +
-      "new rows is allowed"
+      "refused, INSERT included: row policies do not check the rows a write proposes"
 
   private def colWriteDeny(table: String): String =
     s"access denied: $table is protected by a column policy, and a write to it cannot read a " +

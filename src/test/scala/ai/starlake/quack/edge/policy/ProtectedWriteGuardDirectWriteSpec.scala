@@ -572,6 +572,10 @@ class ProtectedWriteGuardDirectWriteSpec extends AnyFlatSpec with Matchers:
           case GuardOutcome.Deny(reason) =>
             reason should include(f.reason)
             reason should include("secret")
+            // The node refuses a plain INSERT too: the refusal never says one is allowed.
+            if f.reason == RowWrite then
+              reason should include("INSERT included")
+              reason should not include "allowed"
           case other => fail(s"expected a refusal, got $other")
       }
     }

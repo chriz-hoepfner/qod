@@ -38,6 +38,18 @@ final class PreparedHandles[A](idleTtlMillis: Long, clock: () => Long, connectio
 
   def remove(handle: String): Unit = { slots.remove(handle); () }
 
+  /** Remove the handle only while it holds `value`: a close checked against the value it read. */
+  def remove(handle: String, value: A): Unit =
+    slots.get(handle).filter(_.value == value).foreach(s => slots.remove(handle, s): Unit)
+
+  /** Replace the handle's value `from` with `to`, only while it still holds `from`: a close, a drop
+    * or another replacement in between wins.
+    */
+  def replace(handle: String, from: A, to: A): Unit =
+    slots.get(handle).filter(_.value == from).foreach { s =>
+      slots.replace(handle, s, new Slot(to, s.lastUsed)): Unit
+    }
+
   /** Drop every handle of the session `connectionId`. Returns how many were dropped. */
   def dropConnection(connectionId: String): Int =
     val gone = slots.iterator.collect {

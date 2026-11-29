@@ -68,16 +68,19 @@ final class FlightProducerImpl(
     * cannot be replayed), so the SQL re-executes through the router on every Execute: one handle
     * drives many Executes until ClosePreparedStatement, as the spec requires.
     *
-    * `ownerPeer` binds the handle to the creating session: Execute/Update reject other peers, so a
-    * leaked handle cannot be replayed. The EffectiveSet is deliberately NOT stored: Execute
-    * re-reads it live from [[ConnectionContext]], so mid-session revocation is honored and an
-    * expired session kills the handle.
+    * `ownerPeer` binds the handle to the creating session: every use of it (Execute, Update,
+    * GetSchema, GetFlightInfo, Close) by another peer answers as an unknown handle does, so a
+    * leaked handle can be neither replayed nor probed for. The EffectiveSet a statement runs under
+    * is deliberately NOT stored: every use re-reads it live from [[ConnectionContext]], so
+    * mid-session revocation is honored and an expired session kills the handle.
     *
     * `preferredNode` soft-pins Execute to the node that served Prepare (warm DuckDB caches);
     * `prepareDurationMs` rides into the Execute's [[StatementRecord]] for the UI. Both None for
-    * SkipExecute. `datasetSchema` answers getSchemaPreparedStatement without a second probe; None
-    * when the statement was left unprobed ([[PrepareStrategy.Unprobed]]): its schema is advertised
-    * as absent and the Execute stream carries it.
+    * SkipExecute. `datasetSchema` answers getSchemaPreparedStatement without a second probe while
+    * the session's set is still `probedUnder`, the one it was probed under (a probed statement is
+    * probed again under a new one); None when the statement was left unprobed
+    * ([[PrepareStrategy.Unprobed]]): its schema is advertised as absent and the Execute stream
+    * carries it.
     */
   private final case class PreparedExec(
       sql: String,
@@ -87,11 +90,13 @@ final class FlightProducerImpl(
       poolKey: ai.starlake.quack.model.PoolKey,
       preferredNode: Option[String],
       prepareDurationMs: Option[Long],
-      datasetSchema: Option[Schema]
+      datasetSchema: Option[Schema],
+      probedUnder: Option[ai.starlake.quack.ondemand.rbac.EffectiveSet]
   )
 
-  /** Live per-call plan resolved for a prepared Execute/Update: the captured statement identity
-    * plus the FRESH [[EffectiveSet]] read from [[ConnectionContext]] at call time.
+  /** Live per-call plan resolved for a prepared handle: the captured statement identity plus the
+    * FRESH [[EffectiveSet]] read from [[ConnectionContext]] at call time, and the handle as read
+    * (`exec`).
     */
   private final case class PreparedCall(
       sql: String,
@@ -101,7 +106,8 @@ final class FlightProducerImpl(
       effectiveSet: Option[ai.starlake.quack.ondemand.rbac.EffectiveSet],
       preferredNode: Option[String],
       prepareDurationMs: Option[Long],
-      datasetSchema: Option[Schema]
+      datasetSchema: Option[Schema],
+      exec: PreparedExec
   )
 
   /** Zero-field schema: the "dispatch through executeUpdate" marker, and the `parameter_schema`
@@ -399,32 +405,39 @@ final class FlightProducerImpl(
     fields.get(0).getName == "Success" &&
     fields.get(0).getType.isInstanceOf[ArrowType.Bool]
 
+  private def noSuchPrepared(handle: String): RuntimeException =
+    CallStatus.INVALID_ARGUMENT
+      .withDescription(s"no such prepared statement: $handle")
+      .toRuntimeException()
+
+  /** The handle's value when the calling peer created it. Another peer's handle is None, as an
+    * unknown one is, so a leaked handle neither runs nor shows that it exists (the WARN line says
+    * which).
+    */
+  private def ownedPrepared(handle: String, callerPeer: String, use: String): Option[PreparedExec] =
+    preparedStatements.get(handle) match
+      case Some(p) if p.ownerPeer != callerPeer =>
+        logger.warn(
+          s"prepared handle $handle owned by ${p.ownerPeer} but used ($use) by $callerPeer; " +
+            "answered as unknown"
+        )
+        None
+      case other => other
+
   /** Resolve a prepared handle into an executable plan, enforcing two invariants: the calling peer
-    * must be the handle's creator (a leaked handle cannot be replayed), and the [[EffectiveSet]] is
-    * read live from [[ConnectionContext]] (resolved again once the tenant's policy version moved,
-    * so mid-session revocation is honored; an expired session denies instead of running).
+    * must be the handle's creator (a leaked handle cannot be replayed, and answers as an unknown
+    * one), and the [[EffectiveSet]] is read live from [[ConnectionContext]] (resolved again once
+    * the tenant's policy version moved, so mid-session revocation is honored; an expired session
+    * denies instead of running).
     */
   private def resolvePreparedCall(
       handle: String,
-      context: FlightProducer.CallContext
+      context: FlightProducer.CallContext,
+      use: String = "execute"
   ): Either[Throwable, PreparedCall] =
     val callerPeer = Option(context.peerIdentity()).getOrElse("anonymous")
-    preparedStatements.get(handle) match
-      case None =>
-        Left(
-          CallStatus.INVALID_ARGUMENT
-            .withDescription(s"no such prepared statement: $handle")
-            .toRuntimeException()
-        )
-      case Some(p) if p.ownerPeer != callerPeer =>
-        logger.warn(
-          s"prepared handle $handle owned by ${p.ownerPeer} but executed by $callerPeer; denying"
-        )
-        Left(
-          CallStatus.UNAUTHORIZED
-            .withDescription("prepared statement handle does not belong to this session")
-            .toRuntimeException()
-        )
+    ownedPrepared(handle, callerPeer, use) match
+      case None    => Left(noSuchPrepared(handle))
       case Some(p) =>
         ConnectionContext.entry(callerPeer) match
           case Some(e) if e.user == p.user =>
@@ -437,7 +450,8 @@ final class FlightProducerImpl(
                 effectiveSet = eff,
                 preferredNode = p.preferredNode,
                 prepareDurationMs = p.prepareDurationMs,
-                datasetSchema = p.datasetSchema
+                datasetSchema = p.datasetSchema,
+                exec = p
               )
             }
           case _ =>
@@ -484,7 +498,8 @@ final class FlightProducerImpl(
               poolKey,
               preferredNode = node,
               prepareDurationMs = durationMs,
-              datasetSchema = schema
+              datasetSchema = schema,
+              probedUnder = eff
             )
           )
           val resp = FlightSql.ActionCreatePreparedStatementResult
@@ -555,11 +570,64 @@ final class FlightProducerImpl(
       listener: FlightProducer.StreamListener[Result]
   ): Unit =
     val handle = request.getPreparedStatementHandle.toStringUtf8
-    preparedStatements.remove(handle)
+    val peer   = Option(context.peerIdentity()).getOrElse("anonymous")
+    // Another session's handle is left in place and answered as the close of an unknown handle
+    // is: completed.
+    ownedPrepared(handle, peer, "close").foreach(p => preparedStatements.remove(handle, p))
     listener.onCompleted()
 
-  /** Return the cached Prepare-time schema: the ODBC driver calls GetSchema before fetching rows,
-    * and the NoOp default (UNIMPLEMENTED) breaks Power BI.
+  /** The result schema a prepared handle advertises to the calling peer now, as resolvePreparedCall
+    * admits it (the owner only, its session live, its grants resolved again once its tenant's
+    * policy version moved). A probed statement whose session's set is no longer the one it was
+    * probed under is probed again under the current one, unrecorded like the Prepare's probe, so a
+    * grant revoked since the Prepare refuses the schema as it refuses the Execute; the new schema
+    * is kept for the next call. SkipExecute and Unprobed schemas follow from the text alone.
+    */
+  private def currentPreparedSchema(
+      handle: String,
+      context: FlightProducer.CallContext,
+      use: String
+  ): Either[Throwable, Option[Schema]] =
+    resolvePreparedCall(handle, context, use).flatMap { call =>
+      val probe = strategyOf(call.sql) match
+        case PrepareStrategy.ProbeWrap(probeSql) => Some(probeSql)
+        case PrepareStrategy.FullExecute         => Some(call.sql)
+        case _                                   => None
+      probe match
+        case Some(probeSql) if call.effectiveSet != call.exec.probedUnder =>
+          scala.util.Try(
+            router
+              .execute(
+                call.connId,
+                call.user,
+                call.poolKey,
+                probeSql,
+                call.effectiveSet,
+                recordExecution = false
+              )
+              .unsafeRunSync()
+          ) match
+            case scala.util.Success(Right(result)) =>
+              val schema =
+                try result.rows.getVectorSchemaRoot.getSchema
+                finally result.close()
+              preparedStatements.replace(
+                handle,
+                call.exec,
+                call.exec.copy(datasetSchema = Some(schema), probedUnder = call.effectiveSet)
+              )
+              Right(Some(schema))
+            case scala.util.Success(Left(f)) =>
+              router.recordRefusedProbe(call.user, call.poolKey, call.sql, call.effectiveSet, f)
+              Left(toFlightException(f))
+            case scala.util.Failure(t) =>
+              Left(internalError(s"$use of a prepared statement", t))
+        case _ => Right(call.datasetSchema)
+    }
+
+  /** Return the Prepare-time schema (probed again when the session's grants changed,
+    * [[currentPreparedSchema]]): the ODBC driver calls GetSchema before fetching rows, and the NoOp
+    * default (UNIMPLEMENTED) breaks Power BI.
     */
   override def getSchemaPreparedStatement(
       command: FlightSql.CommandPreparedStatementQuery,
@@ -567,12 +635,9 @@ final class FlightProducerImpl(
       descriptor: FlightDescriptor
   ): SchemaResult =
     val handle = command.getPreparedStatementHandle.toStringUtf8
-    preparedStatements.get(handle) match
-      case Some(p) => new SchemaResult(p.datasetSchema.getOrElse(emptySchema))
-      case None    =>
-        throw CallStatus.INVALID_ARGUMENT
-          .withDescription(s"no such prepared statement: $handle")
-          .toRuntimeException()
+    currentPreparedSchema(handle, context, "getSchema") match
+      case Right(schema) => new SchemaResult(schema.getOrElse(emptySchema))
+      case Left(err)     => throw err
 
   override def getFlightInfoPreparedStatement(
       command: FlightSql.CommandPreparedStatementQuery,
@@ -580,12 +645,9 @@ final class FlightProducerImpl(
       descriptor: FlightDescriptor
   ): FlightInfo =
     val handle = command.getPreparedStatementHandle.toStringUtf8
-    preparedStatements.get(handle) match
-      case None =>
-        throw CallStatus.INVALID_ARGUMENT
-          .withDescription(s"no such prepared statement: $handle")
-          .toRuntimeException()
-      case Some(p) =>
+    currentPreparedSchema(handle, context, "getFlightInfo") match
+      case Left(err)            => throw err
+      case Right(datasetSchema) =>
         val ticket   = new Ticket(ProtoAny.pack(command).toByteArray)
         val endpoint = new FlightEndpoint(ticket)
         // The ODBC driver reads the result schema from FlightInfo.schema (not the
@@ -595,7 +657,7 @@ final class FlightProducerImpl(
         // zero-field schema would fail its guard. The Arrow JDBC driver never gets here for one:
         // it reads the absent schema as an update and goes through DoPut, so it sees no rows.
         new FlightInfo(
-          p.datasetSchema.orNull,
+          datasetSchema.orNull,
           descriptor,
           Collections.singletonList(endpoint),
           -1L,

@@ -2128,9 +2128,10 @@ object FlightSqlRouter:
     *   - a lone COPY whose stand-in (its table side,
     *     [[ai.starlake.quack.edge.sql.FileLocations.CopyUse]]) the filter would change (`filter`,
     *     the principal's): an information_schema or catalog-function source.
-    * Nothing for a principal the filter leaves alone (a superuser, `*.*.* ALL`, an explicit
-    * information_schema grant, or the filter not mounted): it reads the same listing unfiltered
-    * directly, so its COPY is the node's to judge.
+    * Nothing for a principal the filter leaves alone (a superuser, `*.*.* ALL` or an explicit
+    * information_schema grant with no row policy, or the filter not mounted): it reads the same
+    * listing unfiltered directly, so its COPY is the node's to judge. A row-policy holder is never
+    * left alone: the filter withholds its `duckdb_tables()` estimates.
     */
   def copyListingRefusal(
       sql: String,

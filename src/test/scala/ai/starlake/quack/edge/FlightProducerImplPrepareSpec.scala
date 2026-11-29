@@ -773,8 +773,10 @@ class FlightProducerImplPrepareSpec extends AnyFlatSpec with Matchers:
       listener.awaitTerminal()
       val err = listener.onErrorRef.get()
       err should not be null
-      err.asInstanceOf[org.apache.arrow.flight.FlightRuntimeException].status().code() shouldBe
-        org.apache.arrow.flight.FlightStatusCode.UNAUTHORIZED
+      // The answer to an unknown handle: another session's handle is not shown to exist.
+      val fre = err.asInstanceOf[org.apache.arrow.flight.FlightRuntimeException]
+      fre.status().code() shouldBe org.apache.arrow.flight.FlightStatusCode.INVALID_ARGUMENT
+      fre.getMessage should include("no such prepared statement")
 
   it should "reject execution once the owning session has been unbound (expired)" in:
     val (producer, _, _, peer) = setupProducer()
@@ -810,7 +812,7 @@ class FlightProducerImplPrepareSpec extends AnyFlatSpec with Matchers:
     ack.completed shouldBe false
     ack.onErrorRef.get() should not be null
     ack.onErrorRef.get().asInstanceOf[org.apache.arrow.flight.FlightRuntimeException]
-      .status().code() shouldBe org.apache.arrow.flight.FlightStatusCode.UNAUTHORIZED
+      .status().code() shouldBe org.apache.arrow.flight.FlightStatusCode.INVALID_ARGUMENT
 
   it should "still let the owning session execute the handle normally" in:
     val (producer, sent, _, peer) = setupProducer()
@@ -962,3 +964,138 @@ class FlightProducerImplPrepareSpec extends AnyFlatSpec with Matchers:
       .run()
     ack.onErrorRef.get() shouldBe null
     sent.size shouldBe 1
+
+  // ---- audit 2026-11-29: GetSchema, GetFlightInfo and Close follow the owner and live grants ----
+
+  private def bindOther(user: String = "mallory"): String =
+    val otherPeer = s"peer-${java.util.UUID.randomUUID()}"
+    ConnectionContext.bind(
+      otherPeer,
+      poolKey,
+      s"conn-${java.util.UUID.randomUUID()}",
+      user,
+      grants = None
+    )
+    otherPeer
+
+  private def flightError(f: => Any): org.apache.arrow.flight.FlightRuntimeException =
+    intercept[org.apache.arrow.flight.FlightRuntimeException](f)
+
+  private def closeRequest(command: FlightSql.CommandPreparedStatementQuery) =
+    FlightSql.ActionClosePreparedStatementRequest
+      .newBuilder()
+      .setPreparedStatementHandle(command.getPreparedStatementHandle)
+      .build()
+
+  "Another session's prepared handle" should
+    "answer GetSchema and GetFlightInfo as an unknown handle does" in:
+      val (producer, _, _, peer) = setupProducer()
+      val command                = prepareQueryHandle(producer, peer, "SELECT a FROM t")
+      val otherPeer              = bindOther()
+      val bogus                  = FlightSql.CommandPreparedStatementQuery
+        .newBuilder()
+        .setPreparedStatementHandle(ByteString.copyFromUtf8("no-such-handle"))
+        .build()
+      val unknown =
+        flightError(producer.getSchemaPreparedStatement(bogus, fakeCallContext(otherPeer), null))
+      val onSchema =
+        flightError(producer.getSchemaPreparedStatement(command, fakeCallContext(otherPeer), null))
+      val onInfo = flightError(
+        producer.getFlightInfoPreparedStatement(
+          command,
+          fakeCallContext(otherPeer),
+          FlightDescriptor.command(command.toByteArray)
+        )
+      )
+      List(onSchema, onInfo).foreach { e =>
+        e.status().code() shouldBe unknown.status().code()
+        e.getMessage should include("no such prepared statement")
+        e.getMessage should not include "belong"
+      }
+      // The owner still reads it.
+      producer.getSchemaPreparedStatement(command, fakeCallContext(peer), null) should not be null
+      ConnectionContext.unbind(otherPeer)
+
+  it should "not be closed by that session" in:
+    val (producer, _, _, peer) = setupProducer()
+    val command                = prepareQueryHandle(producer, peer, "SELECT a FROM t")
+    val otherPeer              = bindOther()
+    val close                  = new RecordingListener
+    producer.closePreparedStatement(closeRequest(command), fakeCallContext(otherPeer), close)
+    // Answered as the close of an unknown handle is: completed, no error.
+    close.completed shouldBe true
+    close.onErrorRef.get() shouldBe null
+    producer.preparedCount shouldBe 1
+    val listener = new RecordingStreamListener
+    producer.getStreamPreparedStatement(command, fakeCallContext(peer), listener)
+    listener.awaitTerminal()
+    listener.onErrorRef.get() shouldBe null
+    // The owner's own close removes it.
+    val own = new RecordingListener
+    producer.closePreparedStatement(closeRequest(command), fakeCallContext(peer), own)
+    own.completed shouldBe true
+    producer.preparedCount shouldBe 0
+    ConnectionContext.unbind(otherPeer)
+
+  "A prepared handle's cached schema" should "not be answered once its session is gone" in:
+    val (producer, _, _, peer) = setupProducer()
+    val command                = prepareQueryHandle(producer, peer, "SELECT a FROM t")
+    ConnectionContext.unbind(peer)
+    List(
+      flightError(producer.getSchemaPreparedStatement(command, fakeCallContext(peer), null)),
+      flightError(
+        producer.getFlightInfoPreparedStatement(
+          command,
+          fakeCallContext(peer),
+          FlightDescriptor.command(command.toByteArray)
+        )
+      )
+    ).foreach(
+      _.status().code() shouldBe org.apache.arrow.flight.FlightStatusCode.UNAUTHENTICATED
+    )
+
+  it should "be answered from the cache while the session's grants did not change" in:
+    val (producer, sent, _, peer) = setupProducer()
+    val command                   = prepareQueryHandle(producer, peer, "SELECT a FROM t")
+    val probes                    = sent.size
+    producer.getSchemaPreparedStatement(command, fakeCallContext(peer), null) should not be null
+    producer.getFlightInfoPreparedStatement(
+      command,
+      fakeCallContext(peer),
+      FlightDescriptor.command(command.toByteArray)
+    ) should not be null
+    sent.size shouldBe probes
+
+  it should "be probed again under the session's new grants" in:
+    val (producer, sent, _, peer) = setupProducer()
+    val superuserSet = EffectiveSet(RbacUser("u1", None, "alice", "admin"), Nil, Nil, Nil, Nil)
+    val connId       = ConnectionContext.connectionIdFor(peer).get
+    def rebind(set: EffectiveSet): Unit =
+      ConnectionContext.bind(peer, poolKey, connId, "alice", Some(SessionGrants.fixed(set)))
+    rebind(superuserSet)
+    // Unfiltered for a superuser; refused to a tenant user (system.information_schema lists
+    // every catalog: the metadata filter's cross-catalog refusal).
+    val sql     = "SELECT table_name FROM system.information_schema.tables"
+    val command = prepareQueryHandle(producer, peer, sql)
+    sent.size should be >= 1
+    // The session's grants are resolved again (a demotion): the same session user, a new set.
+    rebind(EffectiveSet(RbacUser("u1", Some(poolKey.tenant), "alice", "user"), Nil, Nil, Nil, Nil))
+    List(
+      flightError(producer.getSchemaPreparedStatement(command, fakeCallContext(peer), null)),
+      flightError(
+        producer.getFlightInfoPreparedStatement(
+          command,
+          fakeCallContext(peer),
+          FlightDescriptor.command(command.toByteArray)
+        )
+      )
+    ).foreach(_.status().code() shouldBe org.apache.arrow.flight.FlightStatusCode.UNAUTHORIZED)
+    // Under another set that admits it: probed again, then answered from the cache.
+    rebind(superuserSet.copy(claims = Map("sub" -> "alice")))
+    val before = sent.size
+    producer.getSchemaPreparedStatement(command, fakeCallContext(peer), null) should not be null
+    sent.size shouldBe before + 1
+    sent.last._2 should include("system.information_schema.tables")
+    producer.getSchemaPreparedStatement(command, fakeCallContext(peer), null) should not be null
+    sent.size shouldBe before + 1
+    ConnectionContext.unbind(peer)

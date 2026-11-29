@@ -14,6 +14,32 @@
 
 ### Fixed
 
+- **A row-policy holder reads no row-count estimate from the catalog listings.** `duckdb_tables()`
+  answered `estimated_size`, DuckDB's whole-table row estimate, to a principal holding a row policy,
+  counting the rows the policy hides; MCP already withheld counts from such a principal, and the
+  node refuses EXPLAIN on a row-policy table for the same reason. The metadata filter now answers
+  the column NULL (every other column in place) to any principal holding a row policy, whatever
+  table the policy names, including one holding `*.*.* ALL` or an explicit information_schema
+  grant, whose listings it otherwise leaves unfiltered; for such a principal it rewrites
+  `duckdb_tables()` only. A `duckdb_tables` spelling it cannot rewrite (no parentheses, qualified,
+  with arguments, in a string, in a write, in an ORDER BY subquery) is refused to such a principal,
+  and so is, as for a principal whose listings the filter narrows, a COPY of a listing and a COPY
+  the gateway cannot read alone (in a batch, behind EXPLAIN or PREPARE). No other listing a non-superuser may call carries a row count or
+  a size. The quack client's ATTACH sync reads no estimate and still completes.
+- **A Flight SQL prepared statement answers only its own session.** GetSchema and GetFlightInfo of
+  a prepared handle returned its schema to any caller holding the handle, and ClosePreparedStatement
+  removed it, while Execute checked that the caller created it. All of them now answer another
+  session's handle as an unknown one (`INVALID_ARGUMENT` "no such prepared statement", and a close
+  that does nothing); Execute and Update no longer answer `UNAUTHORIZED` "does not belong to this
+  session", which told the caller that the handle exists. GetSchema and GetFlightInfo also check the
+  session as Execute does (a session gone is `UNAUTHENTICATED`, grants resolved again once the
+  tenant's policy version moved), and probe a probed statement again when the session's grants
+  changed since it was probed, so a revoked grant refuses the schema as it refuses the Execute.
+- **The refusal of a write to a row-policy table no longer says a plain INSERT is allowed.** The
+  node refuses every write to a table a principal's row policy covers, INSERT included; the
+  gateway's refusal of the other writes said "only a plain INSERT of new rows is allowed". It now
+  reads "refused, INSERT included". `docs/node-row-security.md`, the README and CLAUDE.md no longer
+  describe column masks as a gateway rewrite: masks and row filters are both bound on the node.
 - **A table's snapshot list holds all of its commits** (#313). `GET
   /api/catalog/tenant/<t>/database/<db>/snapshots?table=<schema>.<table>` left out every snapshot
   of an inlined write (`inlined_insert`, `inlined_delete`, which DuckDB 2.0 uses for small writes)

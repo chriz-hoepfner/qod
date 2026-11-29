@@ -100,11 +100,19 @@ different signed policy vector is installed.
   row policy can insert. Superuser and internal connections bypass this RLS restriction;
   read-only catalog rules still apply. A future write
   policy must distinguish visibility (`USING`) from validation of proposed values
-  (`WITH CHECK`). The gateway's protected-write checks stay mounted too.
-- CLS remains a gateway rewrite. When the two features coexist, native row filters
-  execute at the base scans, before the gateway-generated masks.
-- Gateway checks needed by CLS, metadata filtering, routing and protected writes
-  remain. Node RLS does not promise unrestricted DuckDB syntax on those paths.
+  (`WITH CHECK`). The gateway's protected-write checks stay mounted too: they refuse
+  the other writes to such a table before a node sees them, and pass a plain INSERT to
+  the node, which refuses it.
+- CLS is enforced on the node too ([native column security](node-column-security.md)),
+  in the same bound plan: raw scan, row filter, masking projection, then the caller's
+  expressions. Row predicates read raw values; the caller sees masked ones.
+- Gateway checks for column-policy reads, metadata filtering, routing and protected
+  writes remain. Node RLS does not promise unrestricted DuckDB syntax on those paths.
+- Catalog listings give a policy holder no row estimate: `duckdb_tables()` answers
+  `estimated_size` NULL to any principal holding a row policy, whatever table it names
+  and whatever its table grants (the gateway's metadata filter, MCP's rule for counts).
+  A `duckdb_tables` spelling the filter cannot rewrite (no parentheses, qualified, with
+  arguments, inside a string, or in a write) is refused to such a principal.
 - File-reading functions without a bound base-table identity remain governed by
   file-location authorization, not name-scoped table policies.
 - Fresh catalog objects are not writes to existing protected rows. Wildcards do not

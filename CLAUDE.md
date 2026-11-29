@@ -108,7 +108,7 @@ A tenant admin picks an issuer, and anyone can then call the routes that talk to
 
 Known and accepted (spec section 12): a connection flood can still fill the slots of :20900 and :9494 (4 to 17 requests or, on a TLS :9494, handshake packets per second), which in fleet mode also stops the servers' heartbeats (they stay on REST; their nodes are unroutable after `heartbeatTimeoutSec`, 30 s); a tenant admin rotating several hanging issuers and an anonymous flood can make another tenant's SSO login fail while they last; a YAML manifest nested about 1000 levels overflows its parser and halts the manager, but `manifest/import` is superuser-only. On :31338: about 1.3 silent connections a second (60 s each) keep new connections out at a 2 GiB heap with TLS; a flood of wrong passwords holds Flight threads in bcrypt (password checks have no gate), and bearer tokens naming a tenant whose identity provider hangs park them on one JWKS lock (Nimbus' `CachingJWKSetSource`, up to 15 s each, the lock held 10 s in every 30), so either stalls FlightSQL for every tenant while it lasts, `maxBacklog` keeping it off the heap; `DatabaseAuthenticator.verifyPassword` holds one of its 5 connections through bcrypt and gives up after 5 s, so clients retrying a wrong password keep a correct login from being checked (it reads `AuthFailure.Unavailable`: Flight `UNAVAILABLE`, REST `503 auth_unavailable`, never a failed login, as a `SQLException` says nothing about the password), and those 5 connections are also all that limits bcrypt today, so removing the hold needs a gate on the checks; a client with a valid login is held to none of these limits and can still fill the heap; behind an HTTP/2 proxy probation applies per upstream connection, so once that one has shown a credential only `AnonymousCallGuard` binds calls with no credentials, and what waits for a thread has no limit there; no refusal here is logged or counted.
 
-A FlightSQL request flows: `client → FlightProducerImpl → AuthenticationService → FlightSqlRouter.execute (policy holders' guard, CLS / RLS rewriters, metadata filter) → StatementClassifier (READ/WRITE/DDL) → Router.pick(snapshot, kind) → QuackHttpAdapter (session handle, then the statement) → child node's /quack HTTP endpoint → qod-node's parse screen and plan decision (verdict from the replica's DecideRoute / AuthzDecider) → Arrow stream back through Flight`. The node's verdict is the only table, function, setting and file check: the gateway has none of its own (in-engine authorization Phase D). Every FlightSQL request (and every REST / MCP statement through `FlightSqlRouter.execute`) runs on a node connection of its own, so a transaction lives within one request: `execute` refuses a request that leaves a transaction open or commits / rolls back one it did not open (`FlightSqlRouter.transactionControl`, `400`-class `BadRequest` naming the native front door), and `BEGIN; ...; COMMIT` sent as one request runs and leaves the session with no transaction state. Interactive transactions are the native front door's (it holds the link). A transport failure outside a client transaction is retried once on another node only when the statement never left (`notSent` on `QuackError.Transient` / `NodeOutcome.Transient`: no connection, a refused or unanswered session handle, a draining node) or is a lone read (`FlightSqlRouter.repeatable`); any other statement (a write, DDL, a batch, `BEGIN; ...; COMMIT`) may have committed before its answer was lost and is answered INTERNAL "outcome is unknown" (`FlightSqlRouter.outcomeUnknown`), never sent twice. Prepare never runs an `EXPLAIN ANALYZE` or a write answering with rows (`RETURNING`, a WITH-headed write): their schema is advertised absent (`PrepareStrategy.Unprobed`). A metadata call's stream carries the schema its FlightInfo announced (`FlightProducerImpl.underAnnounced`), as ADBC refuses a difference; `getStreamCatalogs` lists no `memory` catalog, so a client that starts from the catalog list, as Power BI does, shows nothing of a memory database. Tests for the routing core ([RouterSpec.scala](src/test/scala/ai/starlake/quack/route/RouterSpec.scala), [StatementClassifierSpec.scala](src/test/scala/ai/starlake/quack/route/StatementClassifierSpec.scala), [FlightSqlRouterSpec.scala](src/test/scala/ai/starlake/quack/edge/FlightSqlRouterSpec.scala)) exercise this without the Flight wire.
+A FlightSQL request flows: `client → FlightProducerImpl → AuthenticationService → FlightSqlRouter.execute (policy holders' guard, metadata filter; column and row policies are signed into the handle and applied by the node) → StatementClassifier (READ/WRITE/DDL) → Router.pick(snapshot, kind) → QuackHttpAdapter (session handle, then the statement) → child node's /quack HTTP endpoint → qod-node's parse screen and plan decision (verdict from the replica's DecideRoute / AuthzDecider) → Arrow stream back through Flight`. The node's verdict is the only table, function, setting and file check: the gateway has none of its own (in-engine authorization Phase D). Every FlightSQL request (and every REST / MCP statement through `FlightSqlRouter.execute`) runs on a node connection of its own, so a transaction lives within one request: `execute` refuses a request that leaves a transaction open or commits / rolls back one it did not open (`FlightSqlRouter.transactionControl`, `400`-class `BadRequest` naming the native front door), and `BEGIN; ...; COMMIT` sent as one request runs and leaves the session with no transaction state. Interactive transactions are the native front door's (it holds the link). A transport failure outside a client transaction is retried once on another node only when the statement never left (`notSent` on `QuackError.Transient` / `NodeOutcome.Transient`: no connection, a refused or unanswered session handle, a draining node) or is a lone read (`FlightSqlRouter.repeatable`); any other statement (a write, DDL, a batch, `BEGIN; ...; COMMIT`) may have committed before its answer was lost and is answered INTERNAL "outcome is unknown" (`FlightSqlRouter.outcomeUnknown`), never sent twice. Prepare never runs an `EXPLAIN ANALYZE` or a write answering with rows (`RETURNING`, a WITH-headed write): their schema is advertised absent (`PrepareStrategy.Unprobed`). A metadata call's stream carries the schema its FlightInfo announced (`FlightProducerImpl.underAnnounced`), as ADBC refuses a difference; `getStreamCatalogs` lists no `memory` catalog, so a client that starts from the catalog list, as Power BI does, shows nothing of a memory database. Tests for the routing core ([RouterSpec.scala](src/test/scala/ai/starlake/quack/route/RouterSpec.scala), [StatementClassifierSpec.scala](src/test/scala/ai/starlake/quack/route/StatementClassifierSpec.scala), [FlightSqlRouterSpec.scala](src/test/scala/ai/starlake/quack/edge/FlightSqlRouterSpec.scala)) exercise this without the Flight wire.
 
 ### qod-node (the node process)
 
@@ -185,8 +185,8 @@ every statement on a quack connection without one. A refused handle drops the co
 (retryable). The health probe's canary runs a handle-less `SELECT 1`: a node that answers it is
 unhealthy and never routed to. A node started before session handles does not know `qod_session` and
 is never routed to either. Nor is a node of an earlier node protocol, on any backend: the handle's
-`v` is 4 (`NodeHandles.Version` = qod-node's `kHandleVersion`, node protocol 6), and such a node
-refuses every handle of another version, the probe's included (and a protocol 6 node refuses theirs).
+`v` is 8 (`NodeHandles.Version` = qod-node's `kHandleVersion`, node protocol 10), and such a node
+refuses every handle of another version, the probe's included (and a protocol 10 node refuses theirs).
 Restart every node after upgrading. What a principal may do is decided on
 the node (below).
 
@@ -224,7 +224,7 @@ lost answer a COMMIT still in flight can land; it says `retryable` and "nothing 
 node itself refused the COMMIT because DuckLake gave up on its retries. A restore answers that refusal `409
 concurrent_write`, like the fence's (`MergeDecision.retriesExhausted`).
 
-**Node-side authorization (node protocol 6).** A non-superuser statement is decided on what
+**Node-side authorization (node protocol 10).** A non-superuser statement is decided on what
 DuckDB resolved for it, on the node, before it runs, and nowhere else. The parse screen re-parses every PREPARE with
 DuckDB's own parser and refuses what binding would already do outside the node (IMPORT, CONNECT,
 DESCRIBE / SHOW / SUMMARIZE of a table or query (the listing forms such as SHOW TABLES stay), PRAGMAs
@@ -275,9 +275,11 @@ holding any column or row policy, whatever table the policy names, wherever the 
 (a direct call, a view or secure view body, a generated column, a default, a CHECK, a `query()`
 literal, a `SET VARIABLE` value, a `LIMIT` / `OFFSET`), before OPA is asked
 (`AuthzDecider.statementTextUnderPolicies`, `StatementTextFunctions`: `function <name> is not
-available to principals with column or row policies`, `view <name>` for the view, permanent), since
-the gateway's rewrites put the policies' expressions in the text they show; the gateway's
-`StatementTextScreen` refuses the same names in the client's own text. Principals without policies
+available to principals with column or row policies`, `view <name>` for the view, permanent), a rule
+kept from when the gateway rewrote a policy holder's statement with the policies' expressions (the
+node now applies the signed policies and leaves the statement's text as the client sent it); the
+gateway's `StatementTextScreen` refuses the same names in the client's own text of a column-policy
+holder's statement and of every policy holder's write or batch (`ProtectedWriteGuard`). Principals without policies
 keep `current_query()` and `duckdb_prepared_statements()` (`pg_catalog.pg_prepared_statements` is
 refused to every non-superuser outside a secure view by the node's name walk); superusers keep all
 four. For the same reason every node error answered to such a principal (neither a superuser nor the
@@ -339,15 +341,20 @@ unqualified table, a plain view, a non-built-in type, `query()`, a time-travel r
 resolves outside the system catalog. The gateway's text screens, its table-ACL check
 (`PostgresAclValidator`, `OpaValidator`, `StatementValidator`) and its file screens are gone (Phase D,
 decision 29). What the manager still refuses before a node sees a statement: for a principal holding
-column or row policies only, the parse screens the policy rewriters depend on (`ProtectedWriteGuard`
-in `edge/policy`, decision 27: a quoted identifier holding a dot, a catalog-reaching call such as
-`query()` / `query_table()` or a SQL-valued SET, an ambiguous two-part name headed by an attached
-catalog, a batch that moves the schema or search path, and a policy rewrite reaching anything the
-original did not, `RewriteScope`); for every caller, a client data scan off the native front door
-(`FlightSqlRouter.clientDataScanRefusal`); and, for a principal the metadata filter narrows, a COPY
-it cannot read alone (`FlightSqlRouter.copyListingRefusal`). For tenant principals the gateway rewrites `DESCRIBE`,
-`SHOW <table>`, `PRAGMA table_info` / `show`, `SUMMARIZE <table>` and (when the metadata filter
-narrows) `SHOW TABLES` into SELECTs over the filtered listings plus a read of the object
+column or row policies only, `ProtectedWriteGuard` (`edge/policy`, decision 27), which never rewrites:
+on a column-policy holder's statements and on every policy holder's write or batch, the parse screens
+(a quoted identifier holding a dot, a catalog-reaching call such as `query()` / `query_table()` or a
+SQL-valued SET, an ambiguous two-part name headed by an attached catalog, a batch that moves the
+schema or search path), a write or a batch reading a protected table, and a write to a row-policy
+table other than a plain INSERT, which the node refuses; on a row-policy holder's lone read only the
+change-feed and time-travel name checks, the node applying the row policies; for a principal the
+metadata filter rewrites for, a rewrite reaching anything the original did not (`RewriteScope`); for
+every caller, a client data scan off the native front door
+(`FlightSqlRouter.clientDataScanRefusal`); and, for a principal the metadata filter changes (a
+row-policy holder included, whose `duckdb_tables()` estimates it withholds), a COPY it cannot read
+alone (`FlightSqlRouter.copyListingRefusal`). For tenant principals the gateway rewrites `DESCRIBE`,
+`SHOW <table>`, `PRAGMA table_info` / `show`, `SUMMARIZE <table>`, `SHOW TABLES` and `SHOW ALL
+TABLES` into SELECTs over the filtered listings plus a read of the object
 (`RefusedForms`), and has the node evaluate a computed file location (`ComputedLocations`, a File
 function's first argument or COPY's `TO (<expr>)`, at most 4 KiB) as the principal and substitutes the
 literal, so the full screen judges it; any failure leaves the statement as written (inside a native
@@ -360,8 +367,8 @@ transaction open).
 the resolved metastore (`catalogAlias`, else `dbName`, which `effectiveMetastoreFor` fills with the
 database's name, or `memory` for kind=memory) and the schema the tenant-db's `defaultSchema`, else
 `schemaName`, else `main` (issue #112). The USE prelude sends it, every handle signs it as `path`, and
-the policy steps (column and row rewriters, `ProtectedWriteGuard` / `RewriteScope`, the metadata
-filter, `RefusedForms`) qualify with it through `FlightSqlRouter.nameDefaults` (`defaultsOf`); nothing
+the gateway's policy steps (`ProtectedWriteGuard` / `RewriteScope`, the metadata filter,
+`RefusedForms`) qualify with it through `FlightSqlRouter.nameDefaults` (`defaultsOf`); nothing
 reads a tenant-db's `defaultDatabase` for resolution (`PoolState` has no such field), so the gateway
 and the node can never qualify one name differently. A `defaultDatabase` may only name the alias:
 `database/create` and `database/update` (REST and MCP alike) refuse any other value with `400
@@ -651,9 +658,7 @@ slots too; SQL stored by others (view bodies, defaults) runs its bind-time slots
 statement-text function in such a slot of stored SQL (a view body's `unnest(...)`, `range(...)` or
 `json_each(...)` argument) holds no call in the plan, so the decider does not refuse it to a policy
 holder (the gateway's `StatementTextScreen` catches only the client's own text; the signed
-"holds policies" handle flag of the node-side enforcement work will close it); a result column
-DuckDB names after an unaliased expression over a masked column is named after the rewrite, so it
-carries the mask's `transformSql` to the policy holder (a fix of its own is owed); an
+"holds policies" handle flag of the node-side enforcement work will close it); an
 optimizer extension loaded after qod-node is not re-described; statements an extension runs on its own
 untagged connections (DuckLake metadata, Iceberg commits) are admitted as node-internal; under the
 FlightSQL prepare probe a computed location and a SUMMARIZE run twice, and a fresh FlightSQL query
@@ -662,8 +667,8 @@ bind superusers only through what the node describes (decision 24): a superuser 
 through a raw passthrough (`postgres_execute`, `postgres_query`, `mysql_*`, whose SQL argument the
 node does not read), a maintenance function taking a catalog name, an ATTACH of the same source under
 another alias, or CHECKPOINT / VACUUM; each is superuser-only, so no other principal reaches them. A
-superuser's `SET GLOBAL` of a parser setting can make the policy rewriters read a policy holder's
-statement differently from the node. A principal holding
+superuser's `SET GLOBAL` of a parser setting can make the gateway's policy screens read a policy
+holder's statement differently from the node. A principal holding
 create on a schema may create a plain view over a DuckLake metadata catalog (`__ducklake_metadata_*`):
 nothing is read at creation, and every non-superuser read through it is refused ("... is DuckLake
 catalog metadata, which only superusers reach"), because a plain view runs with its reader's rights
@@ -683,8 +688,8 @@ statement makes (`OpaAuthorizer.UnavailableMessage`); more tenant statements per
 `QOD_AUTHZ_HANDLE_CONTEXTS_MAX / 360`, which evicts handle contexts so refusals read `authorization
 context expired; retry` (`cache_evictions_total{cache="qod_minted_handles"}` shows it); and an
 unexpected exception in the decider, which `DecideRoute` answers 503. A row predicate runs on every
-row DuckDB reads, those it hides included, so one that raises (a cast, a conversion) can answer with
-an error quoting the value of a row it hides; to be addressed with the node-side row-policy work.
+row DuckDB reads, those it hides included; it evaluates under `TRY`, so one that raises (a cast, a
+conversion) admits no row through that policy rather than answering an error that quotes the row.
 
 Which binary: `QodNodeBinary` (`ondemand/runtime/`) resolves it once at boot for every manager that
 starts nodes on its host (runtime local, or fleet with `QOD_FLEET_EPHEMERAL=local`) and refuses to
@@ -1040,43 +1045,32 @@ The `EffectiveSet` is cached in `PoolSupervisor` (`qod_effective_sets`, at most 
 **Names compare as DuckDB binds them** (security review C1): DuckDB folds identifier case for ASCII
 letters only, so `"Clés"` and `"clÉs"` are two tables of one schema and a CTE `"clÉs"` does not
 shadow the table `"Clés"`. Every comparison of a name against what DuckDB resolves (grants in
-`GrantMatch` and `AuthzDecider`, CTE scoping in `TableExtractor`, the column rewriter's bindings,
-`TableRef`, the metadata filter's schema checks, column and row policies through `PolicyCoverage`
-and `JsqltranspilerRewriter.matchingPolicy`) goes through `ai.starlake.sql.IdentifierFold`, never
-`toLowerCase` / `equalsIgnoreCase`, which fold every cased letter and made a policy step read the
-table as the CTE and pass its masked columns raw. A broader policy match is not safe either: it can
-displace a table's own deny or OR another table's row filter into its own (owner ruling D21). When
-several column policies cover one column, a deny wins, then one naming the table over a wildcard
-one, and two different masks left are refused (`conflicting column policies on <table>.<column>`,
-`JsqltranspilerRewriter.ConflictingPolicies`). The resolver (jsqltranspiler) keys names by Java's
-`toLowerCase()` (`İx` and a CTE `i̇x` collide), so its lineage never decides alone: the visitor
-judges a column on its own FROM binding's policies too, and `ResidualColumns.unmasked` refuses a
-column the visitor replaced with another policy than the one its DuckDB binding calls for. Boot prints one stderr `WARN:` line per stored
+`GrantMatch` and `AuthzDecider`, CTE scoping in `TableExtractor`, `TableRef`, the metadata filter's
+schema checks, the protected-write guard's policy coverage through `PolicyCoverage`) goes through
+`ai.starlake.sql.IdentifierFold`, never `toLowerCase` / `equalsIgnoreCase`, which fold every cased
+letter and made a policy step read the table as the CTE and pass its masked columns raw. qod-node
+matches the signed column and row policies against the bound scan with DuckDB's own comparison
+(`StringUtil::CIEquals`, `column_policies.cpp`, `row_policies.cpp`). A broader policy match is not
+safe either: it can displace a table's own deny or OR another table's row filter into its own (owner
+ruling D21). When several column policies cover one column, the node lets a deny win, then one naming
+the table over a wildcard one, and refuses two different masks left (`QoD: conflicting column
+masks`). Boot prints one stderr `WARN:` line per stored
 grant, column policy or row policy whose names hold a non-ASCII cased letter
 (`NonAsciiPolicyNameReport`), as such a row matches only an object spelled with exactly those
 letters. The OPA input carries names folded the same way.
 
-**Masks, row predicates and result names.** DuckDB names an unaliased select item after its
-expression, so the column rewriter (`JsqltranspilerRewriter.applyPolicies`) gives every item it
-changes that has no alias of the caller's one from `ResultNames.aliasFor`, taken before the mask
-goes in: a bare column its column name, anything else the item's JSqlParser text (trimmed, line
-breaks as spaces) as a quoted identifier, never the mask. The row rewriter, which runs after it on
-its output, does the same for every item its table wraps changed (`ResultNames.before` before the
-walk, `nameChanged` after it), so a subquery over a row-policy table is never named after the
-filtered view's predicate or `__qod_rls_` alias; an item the column rewriter named already has an
-alias and is left as it is, so the passes never stack and the name is the text before either. That
-covers every select at any depth (CTE bodies, derived tables, set-operation arms, scalar subqueries,
-the prepare probe); a caller's CTE or derived-table column list still wins, and an unchanged item
-keeps DuckDB's naming, except in a `UNION [ALL] BY NAME` (`ResultNames.nameByName`), where every
-unaliased item that is not a bare column is named so, so the arms still match. The text is the
-parser's print of the statement the policy steps read (method calls desugared, `#n` resolved,
-misread words and time keywords quoted), so it can differ from DuckDB's own name (operators and
-`CASE` without DuckDB's parentheses, the caller's function-name case, `::` kept); the CHANGELOG
-lists the forms. A time-travel placeholder or a same-name table's temporary name printed into such
-a name is put back by `TimeTravelCarrier.restore` and `SameNameTables.restore`
-(`ResultNames.rewriteAliases`). A star over a CTE whose item is an unaliased expression is expanded
-by the resolver under a name of its own (`c.lower`) that DuckDB does not bind, before and after this
-rule: the statement fails.
+**Masks, row predicates and result names.** Both are applied on the node, in the bound plan, never
+by rewriting the caller's SQL (docs/node-column-security.md, docs/node-row-security.md): the manager
+validates each policy, signs the effective set's column and row policies (`NodeColumnPolicy`,
+`NodeRowPolicy`, identity tokens filled) into an immutable snapshot the handle names
+(`NodePolicySnapshots`, served to the node from `POST /api/internal/authz/policies`, `PolicyRoute`),
+and qod-node binds each mask (`column_policies.cpp`, `BindMask`) and each row predicate
+(`row_policies.cpp`) on its own, against the scanned table only. Over every covered base scan the
+plan is: raw scan, then the OR of the matching row predicates (each `TRY(CAST(<predicate> AS
+BOOLEAN))`), then the masking projection (each mask under `TRY`, keeping the caller's binding and
+column positions), then the caller's expressions, inside node-made secure-view boundaries. So row
+predicates read raw values, the caller's expressions see masked ones, and the statement runs as the
+client wrote it: DuckDB names its result columns after the caller's own text.
 A new or updated mask may use only the forms of `MaskForms` (an allowlist, `TransformSqlValidator`),
 each admitted because DuckDB 2.0.0 answers it, over a value of every type the column may have, with
 a result, a binder error or an error that quotes no value (`MaskFormsEvidenceSpec` runs each over a
@@ -1103,19 +1097,19 @@ private in-memory DuckDB with external access off; only masks the validator admi
 schema, table and column, scalar types).
 Function names must be plain (no quotes, no qualifier, nothing but `name(args)`). Anything else is
 refused naming the part (a fixed phrase or the function name), never the mask; the stored text and
-the rewriter's reading of it (`ResidualColumns.parseStoredExpression`) are both checked. `md5`,
+the parser's reading of it (`PolicyExpressionAnalysis.parseStoredExpression`) are both checked. `md5`,
 `sha1`, `sha256`, `length` or a number function over the bare column is refused: DuckDB casts the
 column implicitly, and the cast of a `VARIANT` or `BIGNUM` value quotes it; so is a subscript whose
 index is not a constant (DuckDB casts the index). The validator's denylist and subquery walk is
-`StarExpansion.nodes`, so it sees every child (subscripts, lambda bodies, IN lists, CASE operands,
+`PolicyAst.nodes`, so it sees every child (subscripts, lambda bodies, IN lists, CASE operands,
 a call's ORDER BY or FILTER). A mask and a row predicate are both read whole (`WholeExpression`:
-every token read, no comment, which takes in `//`, and no `#`), and a stored one is read whole again
-at rewrite time or the statement is refused (a row predicate `Failed`, since one stored before could
-hold a parenthesis that joins the next policy's predicate; a mask `Denied`, since an imported one is
-stored unchecked and would apply as the part the parser read, the bare column included). Stored
-masks that read whole are not judged; boot prints one stderr `WARN:` line per stored mask a create
-would refuse (`StoredMaskReport`), naming the refused parts, never its text; such a mask is signed
-to the node as a deny (`NodeColumnPolicy.ofEffective`), so its column is unreadable until it is rewritten.
+every token read, no comment, which takes in `//`, and no `#`), on create, update and manifest
+import alike, and a stored one is validated again when it is signed to the node: a stored row
+predicate the validator refuses is signed as a predicate that cannot bind (`NodeRowPolicy`, one
+ERROR line naming the policy, never its text), so every read of a table it matches is refused and
+nothing else; boot prints one stderr `WARN:` line per stored mask a create would refuse
+(`StoredMaskReport`), naming the refused parts, never its text; such a mask is signed to the node as
+a deny (`NodeColumnPolicy.ofEffective`), so its column is unreadable until it is rewritten.
 
 ### OPA authorization (per tenant)
 
