@@ -189,8 +189,14 @@
       "min_from_version": "0.10.0",
       "rollback_without_restore": true,
       "rollback_blocked_by": [],
-      "notes": "https://github.com/starlake-ai/quack-on-demand/blob/v0.15.3/CHANGELOG.md",
-      "steps": []
+      "notes": "https://github.com/starlake-ai/qod/blob/v0.15.3/CHANGELOG.md#upgrading",
+      "steps": [
+        {
+          "when": "after",
+          "boot_refuses_until_done": false,
+          "text": "Restart every node: one started before this release still runs a column mask while the session has changed a setting, filters nothing for a row policy scoped to a table macro, and allows a rename, drop or retype of a table or column a policy names."
+        }
+      ]
     }
   ]
 }
