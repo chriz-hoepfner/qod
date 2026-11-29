@@ -17,8 +17,14 @@ import scala.concurrent.duration.*
 
 class NodeInternalServerSpec extends AnyFlatSpec with Matchers:
 
+  /** Reads its body before answering, as the real routes do (the body carries the signature). An
+    * answer sent with the body unread lets Ember close the connection after it, depending on
+    * whether the body came with the headers, and the client's next POST on that pooled connection
+    * failed with `HTTP/1.1 header parser received no bytes`: about 1 in 70 runs.
+    */
   private val routes = HttpRoutes.of[IO] {
-    case POST -> Root / "api" / "internal" / "authz" / "decide" => Ok("verdict")
+    case req @ POST -> Root / "api" / "internal" / "authz" / "decide" =>
+      req.as[String].flatMap(_ => Ok("verdict"))
   }
 
   /** The port the listener bound. The listeners here bind port 0 and read the port back: a free
