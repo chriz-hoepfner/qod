@@ -59,6 +59,15 @@ enum MetadataFilterOutcome:
   * [[ai.starlake.quack.edge.meta.MetadataFilterRewriter.FilterableFunctions FilterableFunctions]]
   * (the ACL parser's own catalog-function list).
   *
+  * A principal holding any row policy also gets `duckdb_tables().estimated_size`, DuckDB's
+  * whole-table row estimate, as NULL: a row policy hides rows, and the estimate counts them all.
+  * This holds whether or not the filter narrows the principal's listings (`*.*.* ALL` and an
+  * explicit information_schema grant included: there only `duckdb_tables()` is rewritten, every
+  * other reference left as written), fails closed like MCP's rule (`McpCatalogReach.countsRows`:
+  * any row policy, whatever table it names), and refuses a `duckdb_tables` the rewrite cannot
+  * reach, as the narrowing does. No other listing a non-superuser may call carries a row count or a
+  * size ([[EstimateListing]]).
+  *
   * Fail-closed, and DENIAL is how it stays that way: a filterable reference the substitution walk
   * cannot reach is refused, not filtered. The walk alone cannot promise this (SQL puts tables in
   * more places than it visits), so two independent counts of the statement's filterable references
@@ -102,76 +111,88 @@ final class MetadataFilterRewriter(
   import MetadataFilterOutcome._
   import MetadataFilterRewriter._
 
-  /** Whether the filter narrows `eff`'s catalog reads in `ctx` at all: off, for a superuser, for a
-    * principal holding `*.*.* ALL` or an explicit information_schema grant, it passes them through.
+  /** Whether the filter changes `eff`'s catalog reads in `ctx` at all: off, for a superuser, for a
+    * principal holding `*.*.* ALL` or an explicit information_schema grant and no row policy, it
+    * passes them through. A row-policy holder's `duckdb_tables()` estimates are withheld whatever
+    * its grants.
     */
-  def narrows(eff: EffectiveSet, ctx: SchemaContext): Boolean =
-    enabled && !eff.user.isSuperuser && !hasWildcardAll(eff) &&
-      !readGrants(eff, ctx).exists(g => IdentifierFold.same(g.schemaName, InformationSchema))
+  def narrows(eff: EffectiveSet, ctx: SchemaContext): Boolean = scopeOf(eff, ctx).isDefined
 
   def rewrite(sql: String, eff: EffectiveSet, ctx: SchemaContext): MetadataFilterOutcome =
-    if !enabled then Passthrough
-    else if eff.user.isSuperuser then Passthrough // superuser: unfiltered, as today
-    else if hasWildcardAll(eff) then Passthrough
-    // A too-deep statement overflows the parse and substitution walks: denied (TooDeep).
-    else TooDeep.orElse(Denied(TooDeep.Reason))(filtered(sql, eff, ctx))
+    scopeOf(eff, ctx) match
+      case None => Passthrough
+      // A too-deep statement overflows the parse and substitution walks: denied (TooDeep).
+      case Some(scope) => TooDeep.orElse(Denied(TooDeep.Reason))(filtered(sql, scope, ctx))
 
-  private def filtered(sql: String, eff: EffectiveSet, ctx: SchemaContext): MetadataFilterOutcome =
-    if readGrants(eff, ctx).exists(g => IdentifierFold.same(g.schemaName, InformationSchema)) then
-      // Operator escape hatch: an EXPLICIT (schema named literally) information_schema
-      // grant keeps today's unfiltered read.
-      Passthrough
-    else
-      val grants = listedGrants(eff)
-      // Fast path for a bare SHOW TABLES, which never reaches the parse path below.
-      ShowTables.replace(sql, grants, ctx) match
-        case Some(outcome) => outcome
-        case None          =>
-          // parseStatements, NOT parse: parse truncates a batch to its first statement, so
-          // everything after the first semicolon reached the node untouched. The parser is
-          // configured exactly as SqlParser.extract configures it (the protected-write guard's
-          // and RewriteScope's reader), so they see the same statement list: a shape one of them
-          // splits and the other does not is a gap between them.
-          parseBatch(sql) match
-            case None =>
-              // Unparseable. Forwarding it once rested on the gateway's validator (deleted in
-              // Phase D) denying it upstream, which held only while the two parsers read the
-              // statement identically - the time-travel strip was the counterexample. The fail-closed reading is structural
-              // now: text this filter could not analyse, naming a filterable table, is refused
-              // rather than forwarded on trust. Text naming none still passes, so an ordinary
-              // unsupported statement is unaffected. Counted on DuckDB's own tokens too: this is
-              // the caller's text, where a comment between the schema and the dot hides the name
-              // from the regex (re-review C1-a).
-              if textualRefCount(sql) > 0 then Denied(AnalysisRefusal) else Passthrough
-            case Some((stmts, exact)) =>
-              val parts = stmts.asScala.toList.map(processOne(_, grants, ctx))
-              parts.collectFirst { case StmtOutcome.Refused(reason) => reason } match
-                // One refused statement denies the batch: the node executes it whole.
-                case Some(reason) => Denied(reason)
-                case None         =>
-                  val changed = parts.exists {
-                    case StmtOutcome.Changed(_) => true
-                    case _                      => false
-                  }
-                  // Nothing changed: forward the caller's ORIGINAL text, so a statement this
-                  // filter does not touch is never reshaped by a round trip through the
-                  // printer. Otherwise re-serialize every statement in order, which is also
-                  // what keeps the trailing ones from being dropped.
-                  if !changed then Passthrough
-                  // The re-serialization is printed from the parser input, which differs from
-                  // the caller's statement here (ParserInput.Rendered.exact): forwarding it
-                  // would run a different statement.
-                  else if !exact then Denied(InexactRefusal)
-                  else
-                    Rewritten(
-                      parts
-                        .map {
-                          case StmtOutcome.Kept(t)    => t
-                          case StmtOutcome.Changed(t) => t
-                          case StmtOutcome.Refused(_) => ""
-                        }
-                        .mkString("; ")
-                    )
+  /** What the filter changes for `eff`, or None when it passes every statement through. */
+  private def scopeOf(eff: EffectiveSet, ctx: SchemaContext): Option[Scope] =
+    val withholds = withholdsEstimates(eff)
+    if !enabled || eff.user.isSuperuser then None // superuser: unfiltered, as today
+    else if hasWildcardAll(eff) ||
+      // Operator escape hatch: an EXPLICIT (schema named literally) information_schema grant
+      // keeps today's unfiltered read.
+      readGrants(eff, ctx).exists(g => IdentifierFold.same(g.schemaName, InformationSchema))
+    then Option.when(withholds)(Scope(Nil, narrows = false, withholdsEstimates = true))
+    else Some(Scope(listedGrants(eff), narrows = true, withholdsEstimates = withholds))
+
+  /** A principal holding any row policy reads no row-count estimate (MCP's rule,
+    * `McpCatalogReach.countsRows`): matching each policy's table here would be a second copy of the
+    * node's matching (wildcards, name folding), so any one withholds every estimate.
+    */
+  private def withholdsEstimates(eff: EffectiveSet): Boolean = eff.rowPolicies.nonEmpty
+
+  private def filtered(sql: String, scope: Scope, ctx: SchemaContext): MetadataFilterOutcome =
+    val grants = scope.grants
+    // Fast path for a bare SHOW TABLES, which never reaches the parse path below. Only a
+    // narrowing filter rewrites it: the listing carries no estimate.
+    (if scope.narrows then ShowTables.replace(sql, grants, ctx) else None) match
+      case Some(outcome) => outcome
+      case None          =>
+        // parseStatements, NOT parse: parse truncates a batch to its first statement, so
+        // everything after the first semicolon reached the node untouched. The parser is
+        // configured exactly as SqlParser.extract configures it (the protected-write guard's
+        // and RewriteScope's reader), so they see the same statement list: a shape one of them
+        // splits and the other does not is a gap between them.
+        parseBatch(sql) match
+          case None =>
+            // Unparseable. Forwarding it once rested on the gateway's validator (deleted in
+            // Phase D) denying it upstream, which held only while the two parsers read the
+            // statement identically - the time-travel strip was the counterexample. The fail-closed reading is structural
+            // now: text this filter could not analyse, naming a filterable table, is refused
+            // rather than forwarded on trust. Text naming none still passes, so an ordinary
+            // unsupported statement is unaffected. Counted on DuckDB's own tokens too: this is
+            // the caller's text, where a comment between the schema and the dot hides the name
+            // from the regex (re-review C1-a).
+            if textualRefCount(sql, scope) > 0 then Denied(AnalysisRefusal) else Passthrough
+          case Some((stmts, exact)) =>
+            val parts = stmts.asScala.toList.map(processOne(_, scope, ctx))
+            parts.collectFirst { case StmtOutcome.Refused(reason) => reason } match
+              // One refused statement denies the batch: the node executes it whole.
+              case Some(reason) => Denied(reason)
+              case None         =>
+                val changed = parts.exists {
+                  case StmtOutcome.Changed(_) => true
+                  case _                      => false
+                }
+                // Nothing changed: forward the caller's ORIGINAL text, so a statement this
+                // filter does not touch is never reshaped by a round trip through the
+                // printer. Otherwise re-serialize every statement in order, which is also
+                // what keeps the trailing ones from being dropped.
+                if !changed then Passthrough
+                // The re-serialization is printed from the parser input, which differs from
+                // the caller's statement here (ParserInput.Rendered.exact): forwarding it
+                // would run a different statement.
+                else if !exact then Denied(InexactRefusal)
+                else
+                  Rewritten(
+                    parts
+                      .map {
+                        case StmtOutcome.Kept(t)    => t
+                        case StmtOutcome.Changed(t) => t
+                        case StmtOutcome.Refused(_) => ""
+                      }
+                      .mkString("; ")
+                  )
 
   /** One statement of the batch. Only SELECT and SHOW TABLES are rewritable; anything else keeps
     * its text but may not smuggle a catalog read past the filter (the textual tripwire counts
@@ -179,17 +200,19 @@ final class MetadataFilterRewriter(
     */
   private def processOne(
       st: Statement,
-      grants: List[RolePermission],
+      scope: Scope,
       ctx: SchemaContext
   ): StmtOutcome =
     st match
-      case sel: Select               => processSelect(sel, grants, ctx)
-      case show: ShowTablesStatement =>
+      case sel: Select => processSelect(sel, scope, ctx)
+      // A filter that only withholds estimates leaves SHOW TABLES alone: it lists no estimate.
+      case show: ShowTablesStatement if !scope.narrows => StmtOutcome.Kept(show.toString)
+      case show: ShowTablesStatement                   =>
         // Also the arm for a SHOW TABLES the textual fast path did not recognise (leading
         // comment, odd whitespace). Without it the form executes natively and answers with the
         // node's full listing.
         if ShowTables.isPlain(show) then
-          StmtOutcome.Changed(ShowTables.filteredListingSql(grants, ctx))
+          StmtOutcome.Changed(ShowTables.filteredListingSql(scope.grants, ctx))
         else StmtOutcome.Refused(ShowTables.VariantRefusal)
       case other =>
         // USE / SET / txn control / DDL / DML: left exactly as written, but a filterable
@@ -201,17 +224,18 @@ final class MetadataFilterRewriter(
           // followed it in the batch (`BEGIN; SELECT ...` collapses to exactly this), so its
           // text can neither be counted nor re-emitted. Refusing is the only safe reading.
           StmtOutcome.Refused(AnalysisRefusal)
-        else if textualRefCount(text) > 0 then StmtOutcome.Refused(UnsupportedPositionRefusal)
+        else if textualRefCount(text, scope) > 0 then
+          StmtOutcome.Refused(UnsupportedPositionRefusal)
         else StmtOutcome.Kept(text)
 
   private def processSelect(
       sel: Select,
-      grants: List[RolePermission],
+      scope: Scope,
       ctx: SchemaContext
   ): StmtOutcome =
     // Counted BEFORE the walk: the substitutions themselves introduce inner
     // information_schema references the count would otherwise include too.
-    filterableOccurrences(sel, ctx) match
+    filterableOccurrences(sel, scope, ctx) match
       case None =>
         // The reference count is what makes the fail-closed promise true, so losing it denies
         // rather than admits: a statement the counter chokes on is exactly the shape the
@@ -221,7 +245,7 @@ final class MetadataFilterRewriter(
         // Captured BEFORE the walk: the derived tables it injects each carry their own
         // FROM information_schema.X, which would inflate the count.
         val normalized = sel.toString
-        val walker     = new Walker(grants, ctx)
+        val walker     = new Walker(scope, ctx)
         walker.walkSelect(sel)
         walker.failure match
           case Some(reason) => StmtOutcome.Refused(reason)
@@ -231,7 +255,7 @@ final class MetadataFilterRewriter(
             // textual count, which nothing but a substitution accounts for.
             if refs.crossCatalog > 0 then StmtOutcome.Refused(CrossCatalogRefusal)
             else if refs.nodes > walker.substitutions ||
-              textualRefCount(normalized) > walker.substitutions
+              textualRefCount(normalized, scope) > walker.substitutions
             then StmtOutcome.Refused(UnsupportedPositionRefusal)
             else if walker.substitutions > 0 then StmtOutcome.Changed(sel.toString)
             else StmtOutcome.Kept(normalized)
@@ -306,8 +330,12 @@ final class MetadataFilterRewriter(
     * None when the traversal fails: the caller denies, because a statement that breaks the counter
     * is precisely the shape the walk is most likely blind to.
     */
-  private def filterableOccurrences(sel: Select, ctx: SchemaContext): Option[RefCounts] =
-    val counter = new FilterableOccurrences(ctx.defaultDatabase.getOrElse(""))
+  private def filterableOccurrences(
+      sel: Select,
+      scope: Scope,
+      ctx: SchemaContext
+  ): Option[RefCounts] =
+    val counter = new FilterableOccurrences(ctx.defaultDatabase.getOrElse(""), scope)
     Try {
       counter.getTables(sel: Statement)
       RefCounts(counter.count, counter.crossCatalogCount)
@@ -326,7 +354,8 @@ final class MetadataFilterRewriter(
     * on FromItems only (tables appear nowhere else). Anything outside that surface is caught by the
     * [[filterableOccurrences]] cross-check rather than by this walk.
     */
-  private final class Walker(grants: List[RolePermission], ctx: SchemaContext):
+  private final class Walker(scope: Scope, ctx: SchemaContext):
+    private val grants          = scope.grants
     var failure: Option[String] = None
 
     /** Filterable references this walker replaced, checked against [[filterableOccurrences]]. */
@@ -391,9 +420,11 @@ final class MetadataFilterRewriter(
             // node unless a table of that name shadows it, and this filter cannot know which.
             // The ACL parser already marks the spelling unsupported; refusing it here too keeps
             // the filter fail-closed on its own.
-            bareCatalogFunction(t).foreach(fn => failure = Some(bareFunctionRefusal(fn)))
+            bareCatalogFunction(t)
+              .filter(scope.listings.functions.contains)
+              .foreach(fn => failure = Some(bareFunctionRefusal(fn)))
       case tf: TableFunction =>
-        filterableFunction(tf) match
+        filterableFunction(tf).filter(scope.listings.functions.contains) match
           case Some(fn) =>
             TableClauses.unkept(tf) match
               case Some(clause) => failure = Some(unkeptClauseRefusal(clause))
@@ -405,13 +436,16 @@ final class MetadataFilterRewriter(
             // A catalog function spelled in a shape the replacement does not model (arguments,
             // a qualified name, ROWS FROM): refused rather than forwarded, since the node would
             // answer it unfiltered.
-            if mentionsCatalogFunction(tf) then failure = Some(FunctionShapeRefusal)
+            if mentionsCatalogFunction(tf, scope.listings.functions) then
+              failure = Some(FunctionShapeRefusal)
       case sub: ParenthesedSelect => walkSelect(sub.getSelect)
       case _                      => ()
 
-    /** Some(tableName) when `t` is a filterable session-catalog information_schema table. */
+    /** Some(tableName) when `t` is a filterable session-catalog information_schema table this scope
+      * narrows (none when the filter only withholds estimates).
+      */
     private def filterableName(t: Table): Option[String] =
-      filterableMeta(t, ctx.defaultDatabase.getOrElse(""))
+      if scope.narrows then filterableMeta(t, ctx.defaultDatabase.getOrElse("")) else None
 
     /** The derived table replacing `t`, carrying t's alias (or its name when it had none) so outer
       * `alias.col` references still resolve. Built by parsing a one-off `SELECT * FROM (...) x`
@@ -419,27 +453,33 @@ final class MetadataFilterRewriter(
       */
     private def replacementFor(t: Table, meta: String): Option[FromItem] =
       derivedTable(
+        "*",
         s"information_schema.$meta WHERE " +
           predicateFor(meta, grants, ctx.defaultDatabase.getOrElse("")),
         Option(t.getAlias).getOrElse(new Alias(t.getName, false))
       )
 
     /** The derived table replacing the catalog function call `fn()`, pinned to the session catalog
-      * and the principal's grants. DuckDB's default alias for a table function is the function
-      * name, so an outer `duckdb_tables.schema_name` keeps resolving.
+      * and the principal's grants when the scope narrows, and with `estimated_size` NULL when it
+      * withholds estimates. DuckDB's default alias for a table function is the function name, so an
+      * outer `duckdb_tables.schema_name` keeps resolving.
       */
     private def functionReplacementFor(tf: TableFunction, fn: String): Option[FromItem] =
       val sessionCat = ctx.defaultDatabase.getOrElse("")
-      derivedTable(
-        s"$fn() WHERE ${functionPredicateFor(fn, grants, sessionCat)}",
-        Option(tf.getAlias).getOrElse(new Alias(fn, false))
-      )
+      val projection =
+        if scope.withholdsEstimates && fn == EstimateListing then WithheldEstimate else "*"
+      val source =
+        if scope.narrows then s"$fn() WHERE ${functionPredicateFor(fn, grants, sessionCat)}"
+        else s"$fn()"
+      derivedTable(projection, source, Option(tf.getAlias).getOrElse(new Alias(fn, false)))
 
-    /** `(SELECT * FROM <source>) <alias>` as a FromItem, built by parsing a one-off statement
-      * rather than assembling the node tree by hand.
+    /** `(SELECT <projection> FROM <source>) <alias>` as a FromItem, built by parsing a one-off
+      * statement rather than assembling the node tree by hand.
       */
-    private def derivedTable(source: String, alias: Alias): Option[FromItem] =
-      Try(CCJSqlParserUtil.parse(s"SELECT * FROM (SELECT * FROM $source) qod_meta")).toOption
+    private def derivedTable(projection: String, source: String, alias: Alias): Option[FromItem] =
+      Try(
+        CCJSqlParserUtil.parse(s"SELECT * FROM (SELECT $projection FROM $source) qod_meta")
+      ).toOption
         .collect { case ps: PlainSelect => ps.getFromItem }
         .map { fromItem =>
           fromItem.setAlias(alias)
@@ -455,6 +495,50 @@ object MetadataFilterRewriter:
     */
   val FilterableFunctions: Set[String] =
     ai.starlake.acl.parser.TableExtractor.DuckDbCatalogFunctions
+
+  /** The one listing a non-superuser may call that carries a row count or a size: DuckDB's
+    * `duckdb_tables()`, whose `estimated_size` is the whole table's row estimate. Of the others,
+    * `duckdb_columns()`, `duckdb_schemas()`, `duckdb_views()` and the four information_schema views
+    * carry none (DuckDB 2.0.1), and every listing that does (`duckdb_indexes()`,
+    * `pragma_storage_info`, `pragma_database_size`, `ducklake_table_info`, `ducklake_list_files`,
+    * DuckDB's built-in views such as `pg_class`) is superuser-only on the node. Re-check at every
+    * DuckDB pin bump and whenever a listing's class changes.
+    */
+  val EstimateListing: String = "duckdb_tables"
+
+  /** The projection a row-policy holder reads [[EstimateListing]] through: every column in place,
+    * `estimated_size` NULL.
+    */
+  private[meta] val WithheldEstimate: String =
+    "* REPLACE (CAST(NULL AS BIGINT) AS estimated_size)"
+
+  /** What one principal's rewrite changes: with `narrows`, every filterable reference, narrowed to
+    * `grants`; without it, only [[EstimateListing]], and only to withhold its estimate.
+    */
+  private final case class Scope(
+      grants: List[RolePermission],
+      narrows: Boolean,
+      withholdsEstimates: Boolean
+  ):
+    def listings: Listings = if narrows then Listings.All else Listings.Estimates
+
+  /** The catalog functions a scope substitutes, and the textual tripwire that counts them. */
+  private final class Listings(val functions: Set[String], val informationSchema: Boolean):
+    private val names = functions.toList.sorted.mkString("|")
+
+    /** Every spelling of a function name: the call, the bare table reference, a qualified form, an
+      * argument-carrying call. Anything the walk did not substitute is a refusal. A name followed
+      * by a dot is a column qualifier (`duckdb_tables.schema_name`, DuckDB's default alias for the
+      * call), not a reference: the function name is always the LAST segment of one.
+      */
+    val functionRef: scala.util.matching.Regex = s"""(?i)\\b(?:$names)\\b(?!\\s*\\.)""".r
+
+    /** A function name as a word inside a string literal. */
+    val functionWord: scala.util.matching.Regex = s"""(?i)\\b(?:$names)\\b""".r
+
+  private object Listings:
+    val All       = new Listings(FilterableFunctions, informationSchema = true)
+    val Estimates = new Listings(Set(EstimateListing), informationSchema = false)
 
   private val InformationSchema      = "information_schema"
   private val DefaultSchema          = "main"
@@ -537,12 +621,14 @@ object MetadataFilterRewriter:
   /** True when any function of `tf` (a plain call or a ROWS FROM list) is a filterable catalog
     * function in a shape [[filterableFunction]] does not accept.
     */
-  private def mentionsCatalogFunction(tf: TableFunction): Boolean =
+  private def mentionsCatalogFunction(tf: TableFunction, functions: Set[String]): Boolean =
     Option(tf.getFunctions).exists(_.asScala.exists { f =>
       Option(f.getMultipartName)
         .map(_.asScala.toList)
         .getOrElse(List(f.getName))
-        .exists(part => ai.starlake.acl.parser.TableExtractor.catalogFunctionName(part).isDefined)
+        .exists(part =>
+          ai.starlake.acl.parser.TableExtractor.catalogFunctionName(part).exists(functions.contains)
+        )
     })
 
   /** Some(fn) when `t` is a bare table reference spelled like a filterable catalog function, in any
@@ -555,7 +641,7 @@ object MetadataFilterRewriter:
     * visited [[net.sf.jsqlparser.schema.Table]] and filterable [[TableFunction]] node, instead of
     * reading the finder's de-duplicated name list.
     */
-  private final class FilterableOccurrences(sessionCat: String)
+  private final class FilterableOccurrences(sessionCat: String, scope: Scope)
       extends TablesNamesFinder[java.lang.Void]:
 
     // Keyed on node IDENTITY, not on the table name: two references to the same table are two
@@ -574,12 +660,13 @@ object MetadataFilterRewriter:
     def crossCatalogCount: Int = crossSeen.size
 
     override def visit[S](table: Table, context: S): java.lang.Void =
-      if filterableMeta(table, sessionCat).isDefined then seen.add(table)
-      else if crossCatalogFilterable(table, sessionCat) then crossSeen.add(table)
+      if scope.narrows then
+        if filterableMeta(table, sessionCat).isDefined then seen.add(table)
+        else if crossCatalogFilterable(table, sessionCat) then crossSeen.add(table)
       super.visit(table, context)
 
     override def visit[S](tf: TableFunction, context: S): java.lang.Void =
-      if filterableFunction(tf).isDefined then fnSeen.add(tf)
+      if filterableFunction(tf).exists(scope.listings.functions.contains) then fnSeen.add(tf)
       super.visit(tf, context)
 
   /** A filterable information_schema table of some OTHER catalog (`system.` included): refused,
@@ -616,12 +703,13 @@ object MetadataFilterRewriter:
     *
     * The AST occurrence count is kept alongside it, since the two are blind to different things.
     */
-  private def textualRefCount(normalizedSql: String): Int =
-    math.max(spelledRefCount(normalizedSql), spelledRefCount(commentFree(normalizedSql)))
+  private def textualRefCount(normalizedSql: String, scope: Scope): Int =
+    val l = scope.listings
+    math.max(spelledRefCount(normalizedSql, l), spelledRefCount(commentFree(normalizedSql), l))
 
-  private def spelledRefCount(text: String): Int =
-    TextualRefRe.findAllMatchIn(text).size + FunctionRefRe.findAllMatchIn(text).size +
-      literalMentions(text)
+  private def spelledRefCount(text: String, l: Listings): Int =
+    (if l.informationSchema then TextualRefRe.findAllMatchIn(text).size else 0) +
+      l.functionRef.findAllMatchIn(text).size + literalMentions(text, l)
 
   /** `text` as DuckDB's tokenizer splits it, comments dropped and tokens joined by one space (a
     * literal kept whole). The serialization of a statement jsqlparser read holds no comment, but
@@ -650,21 +738,21 @@ object MetadataFilterRewriter:
     * Where a literal ends depends on whether a backslash escapes the quote after it (jsqlparser
     * reads it so, DuckDB does not), so the literals of both readings are judged.
     */
-  private def literalMentions(text: String): Int =
+  private def literalMentions(text: String, l: Listings): Int =
     (Literals
       .of(text, backslashEscapes = true) ++ Literals.of(text, backslashEscapes = false)).distinct
-      .count(namesListing)
+      .count(namesListing(_, l))
 
-  private def namesListing(literal: String): Boolean =
+  private def namesListing(literal: String, l: Listings): Boolean =
     val decoded = Iterator.iterate(literal)(Literals.decodeEscapes).take(4).toList
     decoded.exists { t =>
-      (InformationSchemaWord.findFirstIn(t).isDefined && ListingWord.findFirstIn(t).isDefined) ||
-      FunctionWord.findFirstIn(t).isDefined
+      (l.informationSchema && InformationSchemaWord.findFirstIn(t).isDefined &&
+        ListingWord.findFirstIn(t).isDefined) ||
+      l.functionWord.findFirstIn(t).isDefined
     }
 
   private val InformationSchemaWord = """(?i)\binformation_schema\b""".r
   private val ListingWord           = """(?i)\b(?:schemata|tables|columns|views)\b""".r
-  private val FunctionWord          = """(?i)\bduckdb_(?:tables|views|schemas|columns)\b""".r
 
   /** The string literals of a statement's text: `'...'` (`''` a quote, optionally `\'`),
     * `$tag$...$tag$`, skipping comments and quoted identifiers outside them. An unterminated
@@ -752,14 +840,6 @@ object MetadataFilterRewriter:
   /** Tolerates every quote form the printer can emit around either identifier. */
   private val TextualRefRe =
     """(?i)["`\[]?information_schema["`\]]?\s*\.\s*["`\[]?(?:schemata|tables|columns|views)["`\]]?\b""".r
-
-  /** Every spelling of a catalog function name: the call, the bare table reference, a qualified
-    * form, an argument-carrying call. Anything the walk did not substitute is a refusal. A name
-    * followed by a dot is a column qualifier (`duckdb_tables.schema_name`, DuckDB's default alias
-    * for the call), not a reference: the function name is always the LAST segment of one.
-    */
-  private val FunctionRefRe =
-    """(?i)\bduckdb_(?:tables|views|schemas|columns)\b(?!\s*\.)""".r
 
   /** One clause per grant over the given column names. `tableCol` None means schema-level
     * visibility (a table grant exposes its schema).
