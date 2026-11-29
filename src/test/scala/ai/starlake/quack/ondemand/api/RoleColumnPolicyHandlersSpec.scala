@@ -73,6 +73,34 @@ class RoleColumnPolicyHandlersSpec extends AnyFlatSpec with Matchers:
     err.error shouldBe "invalid_policy"
   }
 
+  it should "409 policy_exists when the role holds a policy whose names fold to the request's" in {
+    val (h, roleId)                                        = freshSetup()
+    def req(schema: String, table: String, column: String) = CreateColumnPolicyRequest(
+      roleId = roleId,
+      catalogName = "*",
+      schemaName = schema,
+      tableName = table,
+      columnName = column,
+      action = "deny",
+      transformSql = None
+    )
+    val Right(first) = h
+      .create(req("Tpch", "Customer", "C_Email"), None)(superuserScope)
+      .unsafeRunSync(): @unchecked
+    val result = h.create(req("tpch", "customer", "c_email"), None)(superuserScope).unsafeRunSync()
+    val Left((code, err)) = result: @unchecked
+    code shouldBe StatusCode.Conflict
+    err.error shouldBe "policy_exists"
+    err.message should include(first.id)
+    // Another column, or a non-ASCII letter of another case, is another policy.
+    h.create(req("tpch", "customer", "c_phone"), None)(superuserScope).unsafeRunSync() shouldBe
+      a[Right[?, ?]]
+    h.create(req("tpch", "customer", "c_émail"), None)(superuserScope)
+      .unsafeRunSync() shouldBe a[Right[?, ?]]
+    h.create(req("tpch", "customer", "c_Émail"), None)(superuserScope)
+      .unsafeRunSync() shouldBe a[Right[?, ?]]
+  }
+
   // ----- delete -----
 
   "delete" should "return 200 on a known id" in {

@@ -1795,6 +1795,53 @@ final class PostgresControlPlaneStore(
     finally ps.close()
   }
 
+  // A policy's scope compares as DuckDB binds names (PolicyScope: ASCII letters folded only), which
+  // no Postgres index expresses (lower() folds every cased letter), so the check runs in Scala:
+  // one transaction takes the role's policy lock, reads the role's policies, and inserts only when
+  // none folds alike. Keyed by two ints, a constant for the purpose and the hash of the role id;
+  // released at commit or rollback.
+  private def lockRolePolicies(c: Connection, roleId: String): Unit =
+    val ps = c.prepareStatement(
+      "SELECT pg_advisory_xact_lock(hashtext('qod-role-policies'), hashtext(?))"
+    )
+    try
+      ps.setString(1, roleId)
+      ps.executeQuery().close()
+    finally ps.close()
+
+  def insertColumnPolicyIfScopeFree(
+      p: RoleColumnPolicy
+  ): Either[RoleColumnPolicy, RoleColumnPolicy] = atomically {
+    withConn(c => lockRolePolicies(c, p.roleId))
+    val key = ai.starlake.quack.ondemand.rbac.PolicyScope.of(p)
+    listColumnPolicies(p.roleId).find(
+      ai.starlake.quack.ondemand.rbac.PolicyScope.of(_) == key
+    ) match
+      case Some(existing) => Left(existing)
+      case None           => Right(insertColumnPolicy(p))
+  }
+
+  def replaceColumnPolicy(p: RoleColumnPolicy): Boolean = withConn { c =>
+    val ps = c.prepareStatement(
+      """UPDATE qodstate_role_column_policy
+        |SET catalog_name = ?, schema_name = ?, table_name = ?, column_name = ?, action = ?,
+        |    transform_sql = ?
+        |WHERE id = ?""".stripMargin
+    )
+    try
+      ps.setString(1, p.catalogName)
+      ps.setString(2, p.schemaName)
+      ps.setString(3, p.tableName)
+      ps.setString(4, p.columnName)
+      ps.setString(5, p.action)
+      p.transformSql match
+        case Some(s) => ps.setString(6, s)
+        case None    => ps.setNull(6, Types.VARCHAR)
+      ps.setString(7, p.id)
+      ps.executeUpdate() > 0
+    finally ps.close()
+  }
+
   def updateColumnPolicy(id: String, action: String, transformSql: Option[String]): Boolean =
     withConn { c =>
       val ps = c.prepareStatement(
@@ -1885,6 +1932,31 @@ final class PostgresControlPlaneStore(
       ps.setString(6, p.predicateSql)
       ps.executeUpdate()
       p
+    finally ps.close()
+  }
+
+  def insertRowPolicyIfScopeFree(p: RoleRowPolicy): Either[RoleRowPolicy, RoleRowPolicy] =
+    atomically {
+      withConn(c => lockRolePolicies(c, p.roleId))
+      val key = ai.starlake.quack.ondemand.rbac.PolicyScope.of(p)
+      listRowPolicies(p.roleId).find(ai.starlake.quack.ondemand.rbac.PolicyScope.of(_) == key) match
+        case Some(existing) => Left(existing)
+        case None           => Right(insertRowPolicy(p))
+    }
+
+  def replaceRowPolicy(p: RoleRowPolicy): Boolean = withConn { c =>
+    val ps = c.prepareStatement(
+      """UPDATE qodstate_role_row_policy
+        |SET catalog_name = ?, schema_name = ?, table_name = ?, predicate_sql = ?
+        |WHERE id = ?""".stripMargin
+    )
+    try
+      ps.setString(1, p.catalogName)
+      ps.setString(2, p.schemaName)
+      ps.setString(3, p.tableName)
+      ps.setString(4, p.predicateSql)
+      ps.setString(5, p.id)
+      ps.executeUpdate() > 0
     finally ps.close()
   }
 

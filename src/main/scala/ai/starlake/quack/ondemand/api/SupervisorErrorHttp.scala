@@ -37,4 +37,6 @@ object SupervisorErrorHttp:
       )
     case SupervisorError.NameTaken(m) =>
       Some(StatusCode.Conflict -> ErrorResponse("name_taken", m))
+    case SupervisorError.PolicyExists(m) =>
+      Some(StatusCode.Conflict -> ErrorResponse("policy_exists", m))
     case _ => None

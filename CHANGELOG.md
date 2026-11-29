@@ -72,6 +72,27 @@
   gateway's refusal of the other writes said "only a plain INSERT of new rows is allowed". It now
   reads "refused, INSERT included". `docs/node-row-security.md`, the README and CLAUDE.md no longer
   describe column masks as a gateway rewrite: masks and row filters are both bound on the node.
+- **A row or column policy respelled in another case replaces the one it names.** The node matches
+  a policy's catalog, schema, table and column names as DuckDB binds names, folding ASCII letters
+  only, and applies every policy of a role that matches, row policies combined with OR. Writes
+  compared names exactly, so `CREATE OR REPLACE ROW POLICY ON sales.orders ...` after `CREATE ROW
+  POLICY ON Sales.Orders ... USING (true)` added a second policy and the role still saw every row
+  (a column policy so respelled kept an old deny or made two masks conflict). The SQL admin
+  dialect now finds the policy to replace or drop by folded names: a replace rewrites that one
+  policy, its names taking the new spelling, and drops any other that folds alike; a drop removes
+  them all. REST `role/row-policy/create` and `role/column-policy/create` (and MCP
+  `create_row_policy`, `create_column_policy`) answer `409 policy_exists`, naming the stored
+  policy's id, when the role already holds one whose names fold alike, checked and inserted in one
+  transaction under the role's lock. A manifest import refuses a role carrying two such row
+  policies or two such column policies. Names differing in a non-ASCII letter's case (`"Clés"`,
+  `"clÉs"`) stay two policies, as they are two tables to DuckDB. Boot prints one stderr `WARN:`
+  line per role already holding such policies, naming tenant, role and policy ids: all of them
+  apply until all but one are dropped (by id, or with one `CREATE OR REPLACE`). The dialect's
+  table grants follow the same rule: `REVOKE ... ON <table>` spelled in another case than the
+  `GRANT` removes every grant of that verb whose names fold alike (it answered `revoked 0` and
+  left the grant in place), and a `GRANT` so spelled answers `grant already present` instead of
+  adding a second row.
+
 - **A table's snapshot list holds all of its commits** (#313). `GET
   /api/catalog/tenant/<t>/database/<db>/snapshots?table=<schema>.<table>` left out every snapshot
   of an inlined write (`inlined_insert`, `inlined_delete`, which DuckDB 2.0 uses for small writes)
