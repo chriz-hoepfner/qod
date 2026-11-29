@@ -24,7 +24,6 @@ import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import java.net.ServerSocket
 import java.nio.file.{Files, Path}
 import java.time.Instant
 import scala.collection.concurrent.TrieMap
@@ -74,12 +73,8 @@ class QuackCompatibilitySpec extends AnyFlatSpec with Matchers with BeforeAndAft
   // Every case needs the CLI (the client) and the qod-node build (the node behind the door).
   private val liveReady: Boolean = duckdbPresent && QodNodeTestBinary.path.nonEmpty
 
-  private def freePort(): Int =
-    val s = new ServerSocket(0)
-    try s.getLocalPort
-    finally s.close()
+  private def freePort(): Int = LiveQodNode.freePort()
 
-  private val nodePort  = freePort()
   private val doorPort  = freePort()
   private val nodeToken = "nodetok1"
   private val poolKey   = PoolKey("acme", "acme_db", "sales")
@@ -132,7 +127,6 @@ class QuackCompatibilitySpec extends AnyFlatSpec with Matchers with BeforeAndAft
           init,
           nodeId = s.nodeId,
           keys = keys,
-          port = nodePort,
           token = nodeToken
         )
         val r = RunningNode(
@@ -140,7 +134,7 @@ class QuackCompatibilitySpec extends AnyFlatSpec with Matchers with BeforeAndAft
           s.poolKey,
           s.role,
           "127.0.0.1",
-          nodePort,
+          live.port,
           nodeToken,
           Some(1L),
           None,

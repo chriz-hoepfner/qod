@@ -84,10 +84,38 @@ object LiveQodNode:
     ): Either[String, List[String]] =
       lines(client.query(endpoint, token, sql, None, authorize(principal)).unsafeRunSync())
 
+  /** Where [[freePort]] draws from: below every OS's ephemeral range (Linux 32768-60999, macOS and
+    * Windows 49152-65535), whose ports any outgoing connection can take as its local port, and
+    * clear of the ports the suite binds by number (REST 20900-20901, nodes 21900-22500, Flight
+    * 31338).
+    */
+  private val FreeBandStart = 23000
+  private val FreeBandSize  = 8000
+
+  /** A port on 127.0.0.1 that nothing holds now. qod-node binds it later, after its init SQL, so a
+    * port from the ephemeral range (`ServerSocket(0)`) could be taken in between by any outgoing
+    * connection of the suite: `Failed to bind DuckDB Quack RPC server` (the nightly of 2026-11-28).
+    */
   def freePort(): Int =
-    val s = new java.net.ServerSocket(0)
-    try s.getLocalPort
-    finally s.close()
+    val random                  = java.util.concurrent.ThreadLocalRandom.current()
+    def attempt(left: Int): Int =
+      val port = FreeBandStart + random.nextInt(FreeBandSize)
+      if bindable(port) then port
+      else if left > 1 then attempt(left - 1)
+      else
+        throw new IllegalStateException(
+          s"no free port in $FreeBandStart-${FreeBandStart + FreeBandSize - 1}"
+        )
+    attempt(200)
+
+  private def bindable(port: Int): Boolean =
+    Try {
+      val s = new java.net.ServerSocket()
+      try
+        s.setReuseAddress(false)
+        s.bind(new java.net.InetSocketAddress("127.0.0.1", port))
+      finally s.close()
+    }.isSuccess
 
   /** The one thread that starts every node, for the life of the JVM. On Linux the parent-death
     * signal qod-node arms (PR_SET_PDEATHSIG, when `--parent-pid` names its real parent) fires when
