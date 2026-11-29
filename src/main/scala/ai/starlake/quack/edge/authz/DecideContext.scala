@@ -39,6 +39,12 @@ object DecideContext:
     val purpose                                        = c.purpose match
       case DecidePurpose.Live   => Nil
       case DecidePurpose.DryRun => List("purpose" -> Json.fromString("dryRun"))
+    // The owner's identity a token's set fills its row policies with (`EffectiveSet.policyRoles`,
+    // `policyGroups`): present only on a set a token narrowed, so an unrestricted context's digest
+    // is the one it always was, and two tokens whose owners' identities differ never share one.
+    val identity =
+      e.policyRoles.map(rs => "policyRoles" -> strings(rs.map(_.id))).toList ++
+        e.policyGroups.map(gs => "policyGroups" -> strings(gs.map(_.id))).toList
     Json.obj(
       (List(
         "claims"         -> Json.obj(e.claims.toList.map((k, v) => k -> Json.fromString(v))*),
@@ -62,7 +68,7 @@ object DecideContext:
           )
         }),
         "pool" -> Json.fromString(NodeHandles.pool(c.poolKey))
-      ) ++ purpose ++ List(
+      ) ++ identity ++ purpose ++ List(
         "restriction" -> c.restriction.fold(Json.Null) { r =>
           Json.obj(
             "branchOnly"  -> Json.fromBoolean(r.branchOnly),

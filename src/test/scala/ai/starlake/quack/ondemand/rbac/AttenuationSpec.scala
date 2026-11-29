@@ -162,3 +162,25 @@ class AttenuationSpec extends AnyFlatSpec with Matchers:
     Attenuation.attenuatedBy(Attenuation.attenuatedBy(base, r), r).restriction shouldBe Some(r)
     Attenuation.attenuatedBy(base, TokenRestriction.Unrestricted).restriction shouldBe None
   }
+
+  // Attenuation narrows grants, never the identity a row policy sees. A negative membership
+  // predicate filled from the token's narrowed roles would show a `{reader}` token every row
+  // its owner (who also holds `embargoed`) is refused.
+  private val embargoed = RbacRole(id = "r-e", tenantId = "acme", name = "embargoed")
+
+  it should "fill row policy identity tokens from the owner's roles and groups, not the token's" in {
+    val owner = base.copy(roles = List(roleA, roleB, embargoed), groups = List(groupG))
+    val token = TokenRestriction.Unrestricted.copy(roles = Some(Set("reader")))
+    val once  = Attenuation.attenuatedBy(owner, token)
+    once.roles.map(_.name) shouldBe List("reader")
+    val predicate = "'embargoed' NOT IN (${roles}) AND 'team' IN (${groups}) AND u = ${user}"
+    val expected  =
+      "'embargoed' NOT IN ('analyst', 'reader', 'embargoed') AND 'team' IN ('team') AND u = 'alice'"
+    ai.starlake.quack.edge.rls.RowPolicyIdentity.fill(predicate, owner) shouldBe expected
+    ai.starlake.quack.edge.rls.RowPolicyIdentity.fill(predicate, once) shouldBe expected
+    // The handshake, the routed executor and the node principal each attenuate: still the owner.
+    val twice =
+      Attenuation.attenuatedBy(once, TokenRestriction.Unrestricted.copy(roles = Some(Set.empty)))
+    twice.roles shouldBe empty
+    ai.starlake.quack.edge.rls.RowPolicyIdentity.fill(predicate, twice) shouldBe expected
+  }
