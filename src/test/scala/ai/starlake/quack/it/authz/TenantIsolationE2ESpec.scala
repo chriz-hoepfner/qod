@@ -751,13 +751,14 @@ class TenantIsolationE2ESpec extends AnyFlatSpec with Matchers with BeforeAndAft
     stack.post(
       "/api/role/column-policy/create",
       obj(
-        "roleId"       -> s(role),
-        "catalogName"  -> s(target),
-        "schemaName"   -> s("main"),
-        "tableName"    -> s("fact"),
-        "columnName"   -> s("id"),
-        "action"       -> s("mask"),
-        "transformSql" -> s("0")
+        "roleId"      -> s(role),
+        "catalogName" -> s(target),
+        "schemaName"  -> s("main"),
+        "tableName"   -> s("fact"),
+        "columnName"  -> s("id"),
+        "action"      -> s("mask"),
+        // `id` is BIGINT: a mask must return the column's type (#336).
+        "transformSql" -> s("TRY_CAST(0 AS BIGINT)")
       ),
       otherToken
     )
