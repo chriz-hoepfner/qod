@@ -944,6 +944,36 @@ class ManagerRestSecuritySpec extends AnyFlatSpec with Matchers with SecurityHtt
     finally h.shutdown()
   }
 
+  it should "list the modules' console links in the client config, to anyone" in {
+    import ai.starlake.quack.ondemand.module.ResolvedConsoleLink
+    import ai.starlake.quack.spi.ConsoleLinkAudience
+    val fix = SecurityFixtures.freshStore()
+    val h   = ManagerServerHarness.boot(
+      fix.store,
+      consoleLinks = List(
+        ResolvedConsoleLink("hosted", "portal", "Portal", "/portal/", ConsoleLinkAudience.Tenant),
+        ResolvedConsoleLink("hosted", "ops", "Operations", "/ops/", ConsoleLinkAudience.Staff)
+      )
+    )
+    try
+      val resp = get(h.httpClient, s"${h.baseUrl}/api/config/client")
+      withClue(s"GET /api/config/client body: ${resp.body()}") {
+        resp.statusCode() shouldBe 200
+        val links = io.circe.parser
+          .parse(resp.body())
+          .toOption
+          .flatMap(_.hcursor.downField("consoleLinks").focus)
+          .map(_.noSpaces)
+        links shouldBe Some(
+          "[" +
+            """{"module":"hosted","id":"portal","label":"Portal","href":"/portal/","audience":"tenant"},""" +
+            """{"module":"hosted","id":"ops","label":"Operations","href":"/ops/","audience":"staff"}""" +
+            "]"
+        )
+      }
+    finally h.shutdown()
+  }
+
   it should "match the exact public paths on whole segments, never across an encoded slash" in {
     val fix = SecurityFixtures.freshStore()
     val h   = ManagerServerHarness.boot(fix.store)

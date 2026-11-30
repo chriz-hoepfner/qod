@@ -25,6 +25,12 @@ function NavTree({ items, depth }: { items: ResolvedNavItem[]; depth: number }) 
               {body}<span className="external-arrow nav-label" aria-hidden="true">↗</span>
             </button>
           );
+        } else if (item.external === 'href' && item.href != null) {
+          entry = (
+            <a className="nav-item" href={item.href} title={`${item.label} (leaves the console)`}>
+              {body}<span className="external-arrow nav-label" aria-hidden="true">↗</span>
+            </a>
+          );
         } else if (item.to == null) {
           entry = <div className="nav-group" title={item.label}>{body}</div>;
         } else {

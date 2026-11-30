@@ -3,7 +3,7 @@ import { scopePrefix, type Scope } from './scope';
 export type IconName =
   | 'dashboard' | 'server' | 'tenant' | 'database' | 'catalog' | 'pool' | 'maintenance'
   | 'branch' | 'key' | 'shield' | 'access' | 'user' | 'group' | 'role' | 'audit' | 'log'
-  | 'statements' | 'usage' | 'workbench' | 'settings' | 'config' | 'profile';
+  | 'statements' | 'usage' | 'workbench' | 'settings' | 'config' | 'profile' | 'link';
 
 /** Visibility rules; an entry shows only when every rule holds. */
 export type Rule = 'superuser' | 'admin' | 'telemetry' | 'fleet' | 'starlake';
@@ -16,8 +16,11 @@ export interface NavItem {
   section?: string;
   /** Absolute path, for entries outside the scope (`/settings/config`). */
   path?: string;
-  /** Opens the Starlake workbench in a new tab instead of routing. */
-  external?: 'workbench';
+  /** Opens the Starlake workbench in a new tab (`workbench`), or leaves the console for `href`
+   *  in the same tab (`href`, a module's link), instead of routing. */
+  external?: 'workbench' | 'href';
+  /** Origin-relative target of an `external: 'href'` entry. */
+  href?: string;
   /** Disabled (not hidden) under All tenants. */
   needsTenant?: boolean;
   /** Disabled (not hidden) for a superuser. */
@@ -93,7 +96,9 @@ export interface ResolvedNavItem {
   icon: IconName;
   /** Router target; null for group headers and external entries. */
   to: string | null;
-  external: 'workbench' | null;
+  external: 'workbench' | 'href' | null;
+  /** Target of an `href` entry; null otherwise. */
+  href: string | null;
   disabled: boolean;
   /** Why the entry is disabled, shown as its tooltip; null when enabled. */
   disabledReason: string | null;
@@ -127,6 +132,7 @@ export function visibleNav(items: NavItem[], ctx: NavCtx): ResolvedNavItem[] {
       icon: item.icon,
       to,
       external: item.external ?? null,
+      href: item.external === 'href' ? item.href ?? null : null,
       disabled: disabledReason != null,
       disabledReason,
       children,

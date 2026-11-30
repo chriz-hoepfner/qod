@@ -79,6 +79,7 @@ import SidebarLayout from './nav/SidebarLayout';
 import TenantSwitcher from './nav/TenantSwitcher';
 import { NAV, visibleNav } from './nav/navModel';
 import { landingPath, layoutFor, platformNavItems, staffNavCtx } from './nav/platformNav';
+import { consoleLinkItems, linkViewer } from './nav/consoleLinks';
 import { useConsolePages } from './modules/useConsolePages';
 import ModulePage from './modules/ModulePage';
 import { legacyRedirect } from './nav/legacy';
@@ -92,11 +93,12 @@ import Staff from './pages/Staff';
 // sidebar is reduced to that self-service surface (no tenant switcher). No
 // admin routes are even mounted; every other path lands on the profile.
 function ProfileShell() {
-  const { starlakeUrl, telemetryEnabled, fleetEnabled } = useAuth();
-  const items = visibleNav(NAV, {
+  const { starlakeUrl, telemetryEnabled, fleetEnabled, consoleLinks } = useAuth();
+  const ctx = {
     superuser: false, admin: false, telemetry: telemetryEnabled, fleet: fleetEnabled,
-    starlake: !!starlakeUrl, scope: { kind: 'all' },
-  });
+    starlake: !!starlakeUrl, scope: { kind: 'all' } as const,
+  };
+  const items = [...visibleNav(consoleLinkItems(consoleLinks, 'tenant'), ctx), ...visibleNav(NAV, ctx)];
   return (
     <SidebarLayout items={items} switcher={() => null}>
       <Routes>
@@ -111,8 +113,13 @@ function ProfileShell() {
 // grant, plus the caller's own profile.
 function StaffShell() {
   const { pages, loading } = useConsolePages();
+  const { consoleLinks } = useAuth();
   const ctx = staffNavCtx();
-  const items = [...visibleNav(platformNavItems(pages), ctx), ...visibleNav(NAV, ctx)];
+  const items = [
+    ...visibleNav(consoleLinkItems(consoleLinks, 'staff'), ctx),
+    ...visibleNav(platformNavItems(pages), ctx),
+    ...visibleNav(NAV, ctx),
+  ];
   if (loading) return <div className="loading">Loading pages...</div>;
   const landing = landingPath(pages);
   return (
@@ -162,7 +169,7 @@ function LegacyRedirect() {
 }
 
 function Shell() {
-  const { role, telemetryEnabled, fleetEnabled, starlakeUrl } = useAuth();
+  const { role, telemetryEnabled, fleetEnabled, starlakeUrl, consoleLinks } = useAuth();
   // Config (resolved application.conf + manifest export/import) is a
   // cross-tenant view of the entire deployment, so it's superuser-only.
   // `tenant === null` flags the session as system-scoped; tenant-bound
@@ -189,6 +196,7 @@ function Shell() {
     scope,
   };
   const items = [
+    ...visibleNav(consoleLinkItems(consoleLinks, linkViewer({ superuser: isSuperuser, staff: false })), navCtx),
     ...(isSuperuser ? visibleNav(platformNavItems(pages), navCtx) : []),
     ...visibleNav(NAV, navCtx),
   ];

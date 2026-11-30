@@ -65,6 +65,11 @@ trait ManagerModule:
   /** Pages this module adds to the admin console's Platform section. Read after start(). */
   def consolePages: List[ConsolePage] = Nil
 
+  /** Links this module adds to the admin console's sidebar, to its own pages outside the console
+    * (see [[ConsoleLink]]). Read after start().
+    */
+  def consoleLinks: List[ConsoleLink] = Nil
+
   /** Federated source types this module contributes. Read right after construction, before
     * `start()`: pool restore renders sources before modules start. Read once more after `start()`,
     * with `staticMounts`, to check and list each provider's console `editor`.

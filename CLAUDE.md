@@ -1396,6 +1396,19 @@ import, another contract, a throwing mount or a mount returning no function show
 naming the module; each mount renders into an element of its own, so a slow mount the viewer left
 cannot overwrite the next page. Full contract: the SPI design doc's "Console page contract 1".
 
+**Console links.** `ManagerModule.consoleLinks: List[ConsoleLink]` (defaulted, read after
+`start()`, in `spi/Platform.scala` with `ConsoleLinkAudience` `Tenant | Staff | Everyone`) adds
+entries to the console sidebar that leave the console for one of the module's own pages (a tenant
+portal). `ModuleSurfaces.validate` checks each for every module, with or without a platform
+surface: id `[a-z0-9-]+` once per module, a non-blank label, and an `href` that is an origin-relative
+path of plain segments (a trailing `/` allowed) at or under one of the module's static mounts, a
+root mount covering every path. The links ride the open `GET /api/config/client` (`consoleLinks`,
+audience on the wire `tenant` / `staff` / `everyone`), so no guard change was needed and anyone can
+read them: never a secret in a link, and the target page gates itself. The console
+(`ui/src/nav/consoleLinks.ts`) puts them at the top of every layout's sidebar: a tenant admin or a
+regular user sees `tenant` links, a staff user or a superuser `staff` links, everyone `everyone`
+links; each opens in the same tab (`external: 'href'` nav entries).
+
 **Manifest.** A top-level `platformRoles` section (`name`, `description`, `permissions`) and each
 tenant-less user's `platformRoles`. Import upserts the listed roles by name, ignoring case, and
 leaves unlisted roles in place; every tenant-less user the manifest lists gets exactly its listed

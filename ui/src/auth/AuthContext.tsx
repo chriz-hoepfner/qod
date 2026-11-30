@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { api } from '../api/client';
+import type { ConsoleLinkView } from '../api/types';
 import { parseScope } from '../nav/scope';
 
 interface AuthState {
@@ -22,6 +23,8 @@ interface AuthState {
   starlakeUrl: string | null;
   // Mirrors ClientConfigResponse.fleetEnabled; gates the Fleet servers nav entry.
   fleetEnabled: boolean;
+  // Mirrors ClientConfigResponse.consoleLinks: the modules' sidebar links, every audience.
+  consoleLinks: ConsoleLinkView[];
   login: (username: string, password: string, tenant?: string) => Promise<void>;
   logout: () => Promise<void>;
   // Redirect the browser to the OIDC start endpoint (oidc mode only).
@@ -55,6 +58,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [telemetryEnabled, setTelemetryEnabled] = useState(false);
   const [starlakeUrl, setStarlakeUrl] = useState<string | null>(null);
   const [fleetEnabled, setFleetEnabled] = useState(false);
+  const [consoleLinks, setConsoleLinks] = useState<ConsoleLinkView[]>([]);
 
   // On mount:
   //   1. Read the client config (open endpoint, no token).
@@ -79,6 +83,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setTelemetryEnabled(cfg.telemetryEnabled !== false);
       setStarlakeUrl(cfg.starlakeUrl ?? null);
       setFleetEnabled(cfg.fleetEnabled === true);
+      setConsoleLinks(cfg.consoleLinks ?? []);
       // Resolve the login mode for the tenant in the URL BEFORE deciding what
       // to render, so the gate does not flash the password form then swap to
       // the SSO redirect (or vice versa).
@@ -170,7 +175,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ username, role, tenant, superuser, manageableTenants, staff, permissions, loading, identitySource, ssoProviderName, telemetryEnabled, starlakeUrl, fleetEnabled, login, logout, ssoLogin }}>
+    <AuthContext.Provider value={{ username, role, tenant, superuser, manageableTenants, staff, permissions, loading, identitySource, ssoProviderName, telemetryEnabled, starlakeUrl, fleetEnabled, consoleLinks, login, logout, ssoLogin }}>
       {children}
     </AuthContext.Provider>
   );

@@ -3,7 +3,7 @@ package ai.starlake.quack.module
 import ai.starlake.quack.docs.DocEndpoints
 import ai.starlake.quack.ondemand.api.SecurityAuditEndpoints
 import ai.starlake.quack.model.FederatedSource
-import ai.starlake.quack.ondemand.module.{ModuleSurfaces, ResolvedSourceType}
+import ai.starlake.quack.ondemand.module.{ModuleSurfaces, ResolvedConsoleLink, ResolvedSourceType}
 import ai.starlake.quack.spi.*
 import cats.effect.IO
 import org.scalatest.flatspec.AnyFlatSpec
@@ -18,7 +18,8 @@ class ModuleSurfacesSpec extends AnyFlatSpec with Matchers:
       pages: List[ConsolePage] = Nil,
       mounts: List[StaticMount] = List(StaticMount("/ops", "/ops")),
       public: Set[String] = Set.empty,
-      providers: List[FederatedSourceProvider] = Nil
+      providers: List[FederatedSourceProvider] = Nil,
+      links: List[ConsoleLink] = Nil
   ): ManagerModule = new ManagerModule:
     def name                              = n
     def changelogPath                     = None
@@ -30,6 +31,7 @@ class ModuleSurfacesSpec extends AnyFlatSpec with Matchers:
     override def staffPathPrefixes        = prefixes
     override def consolePages             = pages
     override def federatedSourceProviders = providers
+    override def consoleLinks             = links
     def onEvent(event: ManagerEvent)      = IO.unit
     def stop                              = IO.unit
 
@@ -518,4 +520,76 @@ class ModuleSurfacesSpec extends AnyFlatSpec with Matchers:
     val s = validate(mod("plain", providers = List(p))).toOption.get
     reads shouldBe 1
     s.sourceTypes.flatMap(_.editorBundle) shouldBe List("/ops/editor.js")
+  }
+
+  private def link(id: String, href: String, label: String = "Portal") =
+    ConsoleLink(id, label, href, ConsoleLinkAudience.Tenant)
+
+  "A module console link" should "be listed under a mount, the root one and a trailing '/' included" in {
+    val s = validate(
+      mod(
+        "hosted",
+        mounts = List(StaticMount("/portal", "/portal"), StaticMount("/", "/www")),
+        links = List(
+          link("portal", "/portal/"),
+          link("billing", "/portal/billing"),
+          link("site", "/", "Website")
+        )
+      )
+    ).toOption.get
+    s.links shouldBe List(
+      ResolvedConsoleLink("hosted", "portal", "Portal", "/portal/", ConsoleLinkAudience.Tenant),
+      ResolvedConsoleLink("hosted", "billing", "Portal", "/portal/billing", ConsoleLinkAudience.Tenant),
+      ResolvedConsoleLink("hosted", "site", "Website", "/", ConsoleLinkAudience.Tenant)
+    )
+  }
+
+  it should "not make the module a platform surface (any name is fine)" in {
+    validate(mod("console", links = List(link("ops", "/ops/")))).isRight shouldBe true
+  }
+
+  it should "refuse an href outside every mount of the module, naming the module and link" in {
+    val r = refused(mod("hosted", links = List(link("portal", "/portal/"))))
+    r should include("module hosted: console link 'portal'")
+    r should include("not under any of the module's static mounts")
+  }
+
+  it should "refuse an href that is not a plain origin-relative path" in {
+    List(
+      "https://evil.example/",
+      "//evil.example/x",
+      "ops/x",
+      "/ops/../x",
+      "/ops//",
+      "/ops/a b",
+      "/ops/x?y=1",
+      "/ops/x#y",
+      "javascript:alert(1)",
+      ""
+    ).foreach { href =>
+      withClue(href) {
+        refused(mod("hosted", links = List(link("x", href)))) should include(
+          "must be an origin-relative path"
+        )
+      }
+    }
+  }
+
+  it should "refuse a bad id, a duplicate id and a blank label" in {
+    refused(mod("hosted", links = List(link("Portal!", "/ops/")))) should include("[a-z0-9-]+")
+    refused(mod("hosted", links = List(link("p", "/ops/"), link("p", "/ops/x")))) should include(
+      "declared twice"
+    )
+    refused(mod("hosted", links = List(link("p", "/ops/", " ")))) should include("label is blank")
+  }
+
+  it should "let two modules use the same link id" in {
+    validate(
+      mod("a", links = List(link("home", "/ops/"))),
+      mod("b", links = List(link("home", "/ops/")))
+    ).toOption.get.links.map(l => s"${l.module}/${l.id}") shouldBe List("a/home", "b/home")
+  }
+
+  it should "spell each audience on the wire" in {
+    ConsoleLinkAudience.values.map(_.wire).toList shouldBe List("tenant", "staff", "everyone")
   }

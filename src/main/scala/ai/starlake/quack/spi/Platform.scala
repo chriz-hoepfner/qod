@@ -15,6 +15,34 @@ final case class PlatformPermission(name: String, description: String)
   */
 final case class ConsolePage(id: String, label: String, permission: String, bundle: String)
 
+/** Who sees a [[ConsoleLink]] in the admin console's sidebar. */
+enum ConsoleLinkAudience:
+  /** The users of a tenant: its admins and its other users. */
+  case Tenant
+
+  /** Platform staff and superusers. */
+  case Staff
+
+  /** Every signed-in user. */
+  case Everyone
+
+  /** The audience as the client config spells it: `tenant`, `staff` or `everyone`. */
+  def wire: String = toString.toLowerCase
+
+/** A link a module adds to the admin console's sidebar, to one of its own pages outside the console
+  * (a tenant portal at `/portal/`, say), shown to `audience`. `id` is `[a-z0-9-]+`, once per
+  * module; `href` is an origin-relative path under one of the module's own `staticMounts`, the root
+  * mount included, and the console opens it in the same tab. The links reach the console through
+  * the open client config (`GET /api/config/client`), so anyone can read them: never put a secret
+  * in one, and gate the page itself.
+  */
+final case class ConsoleLink(
+    id: String,
+    label: String,
+    href: String,
+    audience: ConsoleLinkAudience
+)
+
 /** A caller of the platform: a superuser (every permission) or a staff user (its platform roles'
   * permissions). Part of the stable SPI.
   */
