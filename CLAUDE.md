@@ -241,7 +241,11 @@ reaches it): `FROM 'x.csv'` is "table not found". Every node opens with `remote_
 A DuckLake read at any snapshot (current, `AT (...)`, the change feed) is described as the table its
 stable id names now (DuckLake keeps one oid per table id), under its current names, columns matched
 by field id, `renamed: true` when the statement wrote an old name (the decider then refuses it to a
-principal with column or row policies); a table dropped since is refused to non-superusers.
+principal with column or row policies); a table dropped since is judged, for a non-superuser, under its
+last live name (`dropped: true`; a replace is followed to its successor, `replaced: true`) while no live
+table or view holds that name, and refused once one does. Nested schemas (DuckDB 2.0, DuckLake 1.1) are
+not supported: every statement on an entry of one, a read of one's table at any snapshot and a `DROP
+SCHEMA` of a schema holding one are refused to every principal (`Unsupported("a nested schema")`).
 Every principal, superusers and the manager included, is refused SET / RESET of
 `disabled_optimizers`, `enable_optimizer`, `debug_disable_optimizer`,
 `quack_authentication_function` and `quack_authorization_function` on a quack connection (`QoD:

@@ -81,6 +81,12 @@ int main() {
 	qod_test::RegisterCapture(db);
 	duckdb::Connection con(db);
 	if (!Load(con, "httpfs") || !Load(con, "ducklake")) {
+		// QOD_NODE_REQUIRE_DUCKLAKE=1 (the CI jobs that install ducklake) makes it a failure, not a skip.
+		auto required = std::getenv("QOD_NODE_REQUIRE_DUCKLAKE");
+		if (required && std::string(required) == "1") {
+			std::cerr << "FAIL: httpfs or ducklake does not load (QOD_NODE_REQUIRE_DUCKLAKE=1)" << std::endl;
+			return 1;
+		}
 		std::cout << "describer_extension_test: httpfs or ducklake unavailable, skipped" << std::endl;
 		return 77;
 	}
@@ -589,6 +595,126 @@ int main() {
 			Fail("a dropped table whose name was reused, read by a superuser: " +
 			     (as_root->HasError() ? as_root->GetError() : std::string("not described")));
 		}
+	}
+	// ---- nested schemas (DuckLake 1.1): every statement reaching an entry of one is refused, whoever the
+	// principal, the change feed and AT reads of a table of one dropped or replaced since included (no current
+	// entry is left to refuse them by). A top-level table's history never takes in a nested schema's tables,
+	// and a schema that holds nested schemas cannot be dropped (CASCADE would drop them with it).
+	{
+		std::string ngone_at;
+		std::string deep_at;
+		std::string nrep_at;
+		std::string nswap_at;
+		std::string fswap_at;
+		try {
+			qod::RunStrict(con, "CREATE SCHEMA lake.ns", "schema ns");
+			qod::RunStrict(con, "CREATE SCHEMA lake.ns.main", "nested schema ns.main");
+			qod::RunStrict(con, "CREATE TABLE lake.ns.main.ngone (id INTEGER)", "create ngone");
+			qod::RunStrict(con, "INSERT INTO lake.ns.main.ngone VALUES (1)", "insert ngone");
+			ngone_at = lake_head();
+			qod::RunStrict(con, "DROP TABLE lake.ns.main.ngone", "drop ngone");
+			qod::RunStrict(con, "CREATE SCHEMA lake.ns.main.deep", "nested schema ns.main.deep");
+			qod::RunStrict(con, "CREATE TABLE lake.ns.main.deep.d3 (id INTEGER)", "create d3");
+			qod::RunStrict(con, "INSERT INTO lake.ns.main.deep.d3 VALUES (5)", "insert d3");
+			deep_at = lake_head();
+			qod::RunStrict(con, "DROP TABLE lake.ns.main.deep.d3", "drop d3");
+			qod::RunStrict(con, "CREATE TABLE lake.ns.main.nrep (id INTEGER)", "create nrep");
+			qod::RunStrict(con, "INSERT INTO lake.ns.main.nrep VALUES (2)", "insert nrep");
+			nrep_at = lake_head();
+			qod::RunStrict(con, "CREATE OR REPLACE TABLE lake.ns.main.nrep AS SELECT * FROM lake.ns.main.nrep",
+			               "replace nrep");
+			// A nested table dropped in the transaction that creates its top-level namesake, then the reverse.
+			qod::RunStrict(con, "CREATE TABLE lake.ns.main.nswap (id INTEGER)", "create the nested nswap");
+			qod::RunStrict(con, "INSERT INTO lake.ns.main.nswap VALUES (3)", "insert the nested nswap");
+			nswap_at = lake_head();
+			qod::RunStrict(con, "BEGIN", "begin the nested drop");
+			qod::RunStrict(con, "DROP TABLE lake.ns.main.nswap", "drop the nested nswap");
+			qod::RunStrict(con, "CREATE TABLE lake.main.nswap (id INTEGER)", "create the top-level nswap");
+			qod::RunStrict(con, "COMMIT", "commit the nested drop");
+			qod::RunStrict(con, "CREATE TABLE lake.main.fswap (id INTEGER)", "create the top-level fswap");
+			qod::RunStrict(con, "INSERT INTO lake.main.fswap VALUES (4)", "insert the top-level fswap");
+			fswap_at = lake_head();
+			qod::RunStrict(con, "BEGIN", "begin the top-level drop");
+			qod::RunStrict(con, "DROP TABLE lake.main.fswap", "drop the top-level fswap");
+			qod::RunStrict(con, "CREATE TABLE lake.ns.main.fswap (id INTEGER)", "create the nested fswap");
+			qod::RunStrict(con, "COMMIT", "commit the top-level drop");
+			qod::RunStrict(con, "CREATE SCHEMA lake.plain", "schema plain");
+			qod::RunStrict(con, "CREATE TABLE lake.plain.p (id INTEGER)", "create plain.p");
+		} catch (std::exception &error) {
+			// A failure between BEGIN and COMMIT would leave every later statement in an aborted transaction.
+			con.Query("ROLLBACK");
+			Fail(std::string("nested schema setup: ") + error.what());
+		}
+		const std::string nested = "QoD: statement uses a nested schema, which QoD does not support";
+		auto refused_nested = [&](const std::string &what, const std::string &sql) {
+			for (auto superuser : {false, true}) {
+				capture.principal = superuser ? qod_test::Root() : qod_test::Alice();
+				auto from = capture.all.size();
+				capture.on = true;
+				auto result = con.Query(sql);
+				capture.on = false;
+				capture.principal = qod_test::Root();
+				auto described = false;
+				for (auto i = from; i < capture.all.size(); i++) {
+					described = described || capture.contexts[i] == con.context.get();
+				}
+				if (!result->HasError() || result->GetError().find(nested) == std::string::npos || described) {
+					Fail(what + (superuser ? ", for a superuser: " : ", for a user: ") +
+					     (result->HasError() ? result->GetError() : std::string("not refused")));
+				}
+			}
+		};
+		refused_nested("the change feed of a dropped table of a nested schema",
+		               "SELECT id FROM ducklake_table_insertions('lake', 'ns.main', 'ngone', 1, " + ngone_at + ")");
+		refused_nested("an AT read of a dropped table of a nested schema",
+		               "SELECT id FROM lake.ns.main.ngone AT (VERSION => " + ngone_at + ")");
+		refused_nested("the change feed of a dropped table three schemas deep",
+		               "SELECT id FROM ducklake_table_insertions('lake', 'ns.main.deep', 'd3', 1, " + deep_at + ")");
+		refused_nested("the change feed of a replaced table of a nested schema",
+		               "SELECT id FROM ducklake_table_changes('lake', 'ns.main', 'nrep', 1, " + nrep_at + ")");
+		refused_nested("the change feed of a nested table dropped where its top-level namesake was created",
+		               "SELECT id FROM ducklake_table_insertions('lake', 'ns.main', 'nswap', 1, " + nswap_at + ")");
+		refused_nested("a live table of a nested schema", "SELECT id FROM lake.ns.main.nrep");
+		expect_one("a top-level table dropped where its nested namesake was created",
+		           "SELECT id FROM ducklake_table_insertions('lake', 'main', 'fswap', 1, " + fswap_at + ")",
+		           dropped_read("fswap", "\"id\"", false));
+		refused_nested("a DROP of a schema that holds a nested schema", "DROP SCHEMA lake.ns CASCADE");
+		std::string error;
+		auto own = feed("DROP SCHEMA lake.plain CASCADE", error);
+		auto dropped = false;
+		for (auto &description : own) {
+			dropped = dropped || (description.find("\"access\":\"drop\"") != std::string::npos &&
+			                      description.find("\"kind\":\"schema\"") != std::string::npos &&
+			                      description.find("\"schema\":\"plain\"") != std::string::npos);
+		}
+		if (!error.empty() || !dropped) {
+			Fail("a DROP of a schema that holds no nested schema: " + error);
+		}
+	}
+	// A catalog before DuckLake 1.1 has no parent_schema_id: a dropped table's history is read without it.
+	{
+		std::string og_at;
+		try {
+			qod::RunStrict(con,
+			               "ATTACH 'ducklake:" + dir + "/old10.ducklake' AS old10 (DATA_PATH '" + dir +
+			                   "/old10_data/', DUCKLAKE_VERSION '1.0')",
+			               "attach a DuckLake 1.0 catalog");
+			qod::RunStrict(con, "CREATE TABLE old10.og (id INTEGER)", "create og");
+			qod::RunStrict(con, "INSERT INTO old10.og VALUES (1)", "insert og");
+			auto rows = con.Query("SELECT max(snapshot_id) FROM ducklake_snapshots('old10')");
+			auto chunk = rows->HasError() ? nullptr : rows->Fetch();
+			og_at = chunk && chunk->size() > 0 ? chunk->GetValue(0, 0).ToString() : std::string("0");
+			qod::RunStrict(con, "DROP TABLE old10.og", "drop og");
+		} catch (std::exception &error) {
+			Fail(std::string("DuckLake 1.0 setup: ") + error.what());
+		}
+		expect_one("a dropped table's change feed on a DuckLake 1.0 catalog",
+		           "SELECT id FROM ducklake_table_insertions('old10', 'main', 'og', 1, " + og_at + ")",
+		           "{\"control\":[],\"functions\":[],\"objects\":[{\"access\":\"read\",\"catalog\":\"old10\","
+		           "\"catalogType\":\"ducklake\",\"columns\":[\"id\"],\"dropped\":true,\"kind\":\"table\","
+		           "\"name\":\"og\",\"schema\":\"main\",\"via\":null}],\"settings\":[],"
+		           "\"statement\":\"PROJECTION\",\"v\":1}");
+		con.Query("DETACH old10");
 	}
 	con.Query("DETACH lake");
 	fs::remove_all(scratch);

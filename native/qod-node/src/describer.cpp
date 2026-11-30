@@ -1678,6 +1678,19 @@ void Walker::SchemaPath(const std::string &access, const QualifiedName &name, co
 	Identifier unused = schema;
 	DefaultQualification(catalog, unused);
 	auto found = Catalog::GetCatalogEntry(context_, catalog);
+	if (access == "drop" && found && found->SupportsNestedSchemas()) {
+		// A DROP of a schema that holds nested schemas (CASCADE drops them and their entries with it) acts on
+		// them too: refused like every other statement on a nested schema.
+		auto nested = false;
+		found->ScanSchemas(context_, [&](SchemaCatalogEntry &entry) {
+			auto parent = entry.GetParentSchema();
+			nested = nested ||
+			         (parent && !parent->GetParentSchema() && StringUtil::CIEquals(Text(parent->name), Text(schema)));
+		});
+		if (nested) {
+			Unsupported("a nested schema");
+		}
+	}
 	AddObject("schema", access, Text(catalog), found ? found->GetCatalogType() : "",
 	          found && found->IsTemporaryCatalog(), Text(schema), "", {}, via);
 }
@@ -1788,9 +1801,14 @@ optional_ptr<TableCatalogEntry> Walker::CurrentDuckLakeTable(TableCatalogEntry &
 //! that snapshot: the manager's column and row policies match the names the statement wrote. A table dropped
 //! since has no current table to judge it by: refused to a principal other than a superuser or the system,
 //! as is a read whose columns cannot be matched to the current table's; for those two the read is described
-//! as bound.
+//! as bound. A table of a nested schema is refused at any snapshot, whoever the principal.
 void Walker::DuckLakeRead(LogicalGet &get, TableCatalogEntry &bound, const std::set<std::string> &columns,
                           const std::string &via) {
+	// Refused as every entry of a nested schema is (InSchema), a table dropped or replaced since included: it
+	// has no current entry left to be refused by.
+	if (bound.ParentSchema().GetParentSchema()) {
+		Unsupported("a nested schema");
+	}
 	auto bound_name =
 	    Text(bound.ParentCatalog().GetName()) + "." + Text(bound.ParentSchema().name) + "." + Text(bound.name);
 	auto current = CurrentDuckLakeTable(bound);
@@ -1901,14 +1919,16 @@ std::string AsciiFolded(const std::string &column) {
 	return "translate(" + column + ", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')";
 }
 
-//! The versions of every table of schema `schema` (its name compared without case) of the DuckLake catalog
-//! whose metadata tables `prefix` names, by table id then begin, read from `ducklake_table` and
-//! `ducklake_schema` on a connection of the node's (not a quack session: nothing on it is decided or
-//! attributed to the client, and the client's plan never names the metadata catalog). `ok` false when they
+//! The versions of every table of the top-level schema `schema` (its name compared without case) of the
+//! DuckLake catalog whose metadata tables `prefix` names, by table id then begin, read from `ducklake_table`
+//! and `ducklake_schema` on a connection of the node's (not a quack session: nothing on it is decided or
+//! attributed to the client, and the client's plan never names the metadata catalog). A nested schema can
+//! share the name: its tables are another schema's, so they are left out when `nested_schemas`, the catalog
+//! supporting them (DuckLake 1.1; an earlier catalog has no parent_schema_id column). `ok` false when they
 //! cannot be read.
 std::vector<DuckLakeTableVersion> DuckLakeTableVersions(ClientContext &context, const std::string &prefix,
-                                                        const std::string &schema, const std::string &bound_name,
-                                                        bool &ok) {
+                                                        const std::string &schema, bool nested_schemas,
+                                                        const std::string &bound_name, bool &ok) {
 	ok = false;
 	std::vector<DuckLakeTableVersion> versions;
 	if (prefix.empty()) {
@@ -1919,7 +1939,8 @@ std::vector<DuckLakeTableVersion> DuckLakeTableVersions(ClientContext &context, 
 	    "SELECT t.table_id, t.begin_snapshot, coalesce(t.end_snapshot, -1), t.table_name FROM " + prefix +
 	    ".ducklake_table t WHERE t.schema_id IN (SELECT schema_id FROM " + prefix + ".ducklake_schema WHERE " +
 	    AsciiFolded("schema_name") + " = " + SQLString::ToString(StringUtil::Lower(schema)) +
-	    ") ORDER BY t.table_id, t.begin_snapshot LIMIT " + std::to_string(kMaxDuckLakeHistory + 1));
+	    (nested_schemas ? " AND parent_schema_id IS NULL" : "") + ") ORDER BY t.table_id, t.begin_snapshot LIMIT " +
+	    std::to_string(kMaxDuckLakeHistory + 1));
 	if (result->HasError()) {
 		return versions;
 	}
@@ -2046,7 +2067,8 @@ void Walker::DroppedDuckLakeRead(LogicalGet &get, TableCatalogEntry &bound, cons
 	};
 	auto prefix = DuckLakeMetadataPrefix(context_, catalog_name);
 	bool ok = false;
-	auto versions = DuckLakeTableVersions(context_, prefix, schema_name, bound_name, ok);
+	auto versions =
+	    DuckLakeTableVersions(context_, prefix, schema_name, catalog.SupportsNestedSchemas(), bound_name, ok);
 	if (!ok) {
 		cannot_find();
 	}
