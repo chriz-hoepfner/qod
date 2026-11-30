@@ -37,6 +37,7 @@ class SpiDefaultsSpec extends AnyFlatSpec with Matchers:
     m.permissions shouldBe Nil
     m.staffPathPrefixes shouldBe empty
     m.consolePages shouldBe Nil
+    m.consoleLinks shouldBe Nil
   }
 
   "ManagerEventSink.noop" should "accept events without effect" in {

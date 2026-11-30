@@ -132,6 +132,7 @@ final class ManagerServer(
     // The modules' console pages (ModuleSurfaces.pages), listed by GET /api/console/pages, which is
     // always mounted: with none, every caller reads an empty list.
     consolePages: List[ai.starlake.quack.ondemand.module.ResolvedConsolePage] = Nil,
+    consoleLinks: List[ai.starlake.quack.ondemand.module.ResolvedConsoleLink] = Nil,
     // The modules' federated source types (ModuleSurfaces.sourceTypes), listed by GET
     // /api/federated-source-types, which is always mounted: with none, the list is empty.
     sourceTypes: List[ai.starlake.quack.ondemand.module.ResolvedSourceType] = Nil
@@ -155,7 +156,9 @@ final class ManagerServer(
     credentials.scopeOf
   private val sessionOfToken: String => Option[SessionTokenStore.Session] = credentials.sessionOf
 
-  private val console = new ConsoleHandlers(consolePages, credentials.platformCallerOf)
+  private val console          = new ConsoleHandlers(consolePages, credentials.platformCallerOf)
+  private val consoleLinkViews =
+    consoleLinks.map(l => ConsoleLinkView(l.module, l.id, l.label, l.href, l.audience.wire))
 
   private val sourceTypeList = new FederatedSourceTypeHandlers(sourceTypes, scopeOfToken)
 
@@ -1154,7 +1157,8 @@ final class ManagerServer(
               telemetryEnabled = serverConfig.telemetryEnabled,
               starlakeUrl = Option.when(cfg.auth.management.slIntegrationOn)(
                 cfg.auth.management.slUrl
-              )
+              ),
+              consoleLinks = consoleLinkViews
             )
           )
         )

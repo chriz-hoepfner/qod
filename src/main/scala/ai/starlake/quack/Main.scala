@@ -2359,6 +2359,7 @@ object Main extends IOApp with LazyLogging:
         moduleStaffPrefixes = surfaces.staffPrefixes,
         platform = Some(platformHandlers),
         consolePages = surfaces.pages,
+        consoleLinks = surfaces.links,
         sourceTypes = surfaces.sourceTypes,
         passwordReset = Some(passwordResetHandlers),
         pat = Some(patHandlers),

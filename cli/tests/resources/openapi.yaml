@@ -9041,6 +9041,10 @@ components:
           type: boolean
         starlakeUrl:
           type: string
+        consoleLinks:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsoleLinkView'
     ColumnPolicyDto:
       title: ColumnPolicyDto
       type: object
@@ -9108,6 +9112,26 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ConfigEntryView'
+    ConsoleLinkView:
+      title: ConsoleLinkView
+      type: object
+      required:
+      - module
+      - id
+      - label
+      - href
+      - audience
+      properties:
+        module:
+          type: string
+        id:
+          type: string
+        label:
+          type: string
+        href:
+          type: string
+        audience:
+          type: string
     ConsolePageView:
       title: ConsolePageView
       type: object

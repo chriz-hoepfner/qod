@@ -2,6 +2,8 @@ package ai.starlake.quack.ondemand.module
 
 import ai.starlake.quack.ondemand.rbac.{DeclaredPermission, PlatformPermissions}
 import ai.starlake.quack.spi.{
+  ConsoleLink,
+  ConsoleLinkAudience,
   ConsolePage,
   ManagerModule,
   PlatformPermission,
@@ -19,6 +21,16 @@ final case class ResolvedConsolePage(
 ):
   def path: String = s"/ui/x/$module/$id"
 
+/** A module's sidebar link as the client config lists it ([[ai.starlake.quack.spi.ConsoleLink]]).
+  */
+final case class ResolvedConsoleLink(
+    module: String,
+    id: String,
+    label: String,
+    href: String,
+    audience: ConsoleLinkAudience
+)
+
 /** A module's federated source type as `GET /api/federated-source-types` lists it: `label` is its
   * editor's, or the wire itself when it has no editor; `editorBundle` is the checked bundle;
   * `editsHeldSources` is the provider's flag, read once with the editor.
@@ -35,14 +47,16 @@ final case class ResolvedSourceType(
   * module's start(). A Left aborts the boot, naming the module and the item. `publicPrefixes` are
   * every module's public path prefixes as validated, the values the server is given: a getter is
   * read once, so a second read can never hand the guard a prefix nobody checked. `sourceTypes` are
-  * every module's federated source types with the editors as checked, read in the same way.
+  * every module's federated source types with the editors as checked, read in the same way, and
+  * `links` every module's console links as checked.
   */
 final case class ModuleSurfaces(
     permissions: List[DeclaredPermission],
     staffPrefixes: Set[String],
     pages: List[ResolvedConsolePage],
     publicPrefixes: Set[String],
-    sourceTypes: List[ResolvedSourceType] = Nil
+    sourceTypes: List[ResolvedSourceType] = Nil,
+    links: List[ResolvedConsoleLink] = Nil
 )
 
 object ModuleSurfaces:
@@ -113,6 +127,25 @@ object ModuleSurfaces:
             "covers no bundle)"
         )
 
+  /** Why a module may not link to `href`, if it may not: an origin-relative path of plain segments
+    * (a trailing '/' allowed, `/` alone too) at or under one of the module's own static mounts, a
+    * root mount (/) covering every path.
+    */
+  private def linkHrefRefusal(mounts: List[StaticMount], href: String): Option[String] =
+    val trimmed = if href.length > 1 && href.endsWith("/") then href.dropRight(1) else href
+    val segs    = if trimmed == "/" then Some(Nil) else plainSegments(trimmed)
+    segs match
+      case None =>
+        Some(
+          s"href '$href' must be an origin-relative path of segments over [A-Za-z0-9._-], none " +
+            "empty, '.' or '..' (a trailing '/' allowed)"
+        )
+      case Some(segs) =>
+        val covered = mounts.exists { sm =>
+          segs.startsWith(sm.urlPrefix.split('/').toList.filter(_.nonEmpty))
+        }
+        Option.unless(covered)(s"href '$href' is not under any of the module's static mounts")
+
   private def staffPrefixRefusal(module: String, prefix: String): Option[String] =
     val ok = plainSegments(prefix).exists {
       case "api" :: `module` :: rest => rest.nonEmpty
@@ -172,7 +205,8 @@ object ModuleSurfaces:
       mounts: List[StaticMount],
       publicPrefixes: Set[String],
       /** Each provider's wire, editor and editsHeldSources flag, read once. */
-      sourceTypes: List[(String, Option[SourceEditor], Boolean)]
+      sourceTypes: List[(String, Option[SourceEditor], Boolean)],
+      links: List[ConsoleLink]
   ):
     def hasSurface: Boolean = permissions.nonEmpty || staffPrefixes.nonEmpty || pages.nonEmpty
 
@@ -202,7 +236,8 @@ object ModuleSurfaces:
         m.consolePages,
         m.staticMounts,
         m.publicPathPrefixes,
-        m.federatedSourceProviders.map(p => (p.wire, p.editor, p.editsHeldSources))
+        m.federatedSourceProviders.map(p => (p.wire, p.editor, p.editsHeldSources)),
+        m.consoleLinks
       )
     )
     val errs     = List.newBuilder[String]
@@ -212,6 +247,7 @@ object ModuleSurfaces:
     val prefixes = Set.newBuilder[String]
     val pages    = List.newBuilder[ResolvedConsolePage]
     val types    = List.newBuilder[ResolvedSourceType]
+    val links    = List.newBuilder[ResolvedConsoleLink]
     declared.zipWithIndex.foreach { (d, i) =>
       val others = declared.zipWithIndex.collect { case (o, j) if j != i => o.module.name }.toSet
       d.publicPrefixes.toList.sorted.foreach { pre =>
@@ -233,6 +269,18 @@ object ModuleSurfaces:
           editor.map(_.bundle),
           editsHeld
         )
+      }
+    }
+    declared.foreach { d =>
+      val name    = d.module.name
+      val linkIds = scala.collection.mutable.Set.empty[String]
+      d.links.foreach { l =>
+        def err(msg: String): Unit = errs += s"module $name: console link '${l.id}': $msg"
+        if !PageId.matches(l.id) then err("its id must match [a-z0-9-]+")
+        if !linkIds.add(l.id) then err("its id is declared twice")
+        if l.label.trim.isEmpty then err("its label is blank")
+        linkHrefRefusal(d.mounts, l.href).foreach(err)
+        links += ResolvedConsoleLink(name, l.id, l.label, l.href, l.audience)
       }
     }
     declared.filter(_.hasSurface).foreach { d =>
@@ -278,6 +326,7 @@ object ModuleSurfaces:
           prefixes.result(),
           pages.result(),
           declared.flatMap(_.publicPrefixes).toSet,
-          types.result()
+          types.result(),
+          links.result()
         )
       )

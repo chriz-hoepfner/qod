@@ -293,7 +293,19 @@ final case class ClientConfigResponse(
     telemetryEnabled: Boolean = true,
     // Starlake base URL when the SSO integration is on (SL_ENABLED=true and SL_URL
     // non-empty); None otherwise. The UI renders the Starlake menu link only when set.
-    starlakeUrl: Option[String] = None
+    starlakeUrl: Option[String] = None,
+    // The sidebar links the loaded modules declare (ManagerModule.consoleLinks), in module load
+    // order then declaration order; the console shows each to its audience.
+    consoleLinks: List[ConsoleLinkView] = Nil
+)
+
+/** A module's console sidebar link: `audience` is `tenant`, `staff` or `everyone`. */
+final case class ConsoleLinkView(
+    module: String,
+    id: String,
+    label: String,
+    href: String,
+    audience: String
 )
 
 /** One row of the admin UI Config page: a single scalar from `application.conf` with its env-var
@@ -2048,6 +2060,7 @@ object Dtos:
   given Codec[UserS3ListRequest]            = deriveCodec
   given Codec[UserS3RemoveRequest]          = deriveCodec
   given Codec[SetPoolDisabledRequest]       = deriveCodec
+  given Codec[ConsoleLinkView]              = deriveCodec
   given Codec[ClientConfigResponse]         = deriveCodec
   given Codec[ConfigEntryView]              = deriveCodec
   given Codec[ConfigListResponse]           = deriveCodec

@@ -275,6 +275,17 @@ export interface ClientConfigResponse {
   // Base URL of the linked Starlake instance when the integration is on;
   // null/absent when off. The UI hides the "Workbench" nav entry when unset.
   starlakeUrl?: string | null;
+  /** Sidebar links the manager's modules declare, each for its audience (absent before 0.15.4). */
+  consoleLinks?: ConsoleLinkView[];
+}
+
+/** A module's sidebar link to one of its own pages outside the console (an origin-relative path). */
+export interface ConsoleLinkView {
+  module: string;
+  id: string;
+  label: string;
+  href: string;
+  audience: 'tenant' | 'staff' | 'everyone';
 }
 
 /** One row of the Config page. `value` is masked ("(set)" / "(unset)")

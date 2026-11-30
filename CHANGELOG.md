@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Modules can link the admin console to their own pages.** `ManagerModule.consoleLinks` (empty
+  by default) lists `ConsoleLink(id, label, href, audience)`: the console shows each link at the
+  top of its sidebar to its audience (`Tenant`, a tenant's admins and users; `Staff`, platform
+  staff and superusers; or `Everyone`) and opens it in the same tab. Boot refuses a link whose id
+  is not `[a-z0-9-]+` or is declared twice by its module, whose label is blank, or whose `href` is
+  not an origin-relative path under one of the module's own static mounts (the root mount
+  included). The links reach the console through `GET /api/config/client` (`consoleLinks`, each
+  `{module, id, label, href, audience}`), which needs no credential: they are navigation only, and
+  the page behind each one checks its own access. A hosted portal can now be reached from the
+  console it opens.
+
 ## 0.15.3
 
 ### Upgrading
