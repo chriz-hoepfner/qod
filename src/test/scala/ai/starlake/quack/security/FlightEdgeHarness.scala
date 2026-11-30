@@ -166,7 +166,8 @@ object FlightEdgeHarness:
       /** Where the edge records a refused handshake; a spec that reads those rows passes its own.
         */
       audit: ai.starlake.quack.ondemand.telemetry.HandshakeAudit =
-        ai.starlake.quack.ondemand.telemetry.HandshakeAudit.noop
+        ai.starlake.quack.ondemand.telemetry.HandshakeAudit.noop,
+      patOf: String => Option[ai.starlake.quack.ondemand.auth.PatPrincipal] = _ => None
   ): Harness =
     val host = "127.0.0.1"
 
@@ -246,7 +247,8 @@ object FlightEdgeHarness:
       authorize,
       sup.policyVersions,
       _ => ai.starlake.quack.ondemand.api.SessionTokenStore.LookupResult.Invalid,
-      audit
+      audit,
+      patOf = patOf
     )
     srv.start()
 
