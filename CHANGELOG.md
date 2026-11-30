@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Upgrading
+
+- **A credential that starts with `qod_pat_` is always read as a personal access token** on
+  FlightSQL and the Quack front door, as the bearer or as the Basic password: it is never tried as
+  a password or handed to the bearer chain. A user whose password starts with `qod_pat_` must
+  change it to connect there. The Quack front door accepts no token, so it refuses such a
+  credential.
+
 ### Added
 
 - **Modules can link the admin console to their own pages.** `ManagerModule.consoleLinks` (empty
