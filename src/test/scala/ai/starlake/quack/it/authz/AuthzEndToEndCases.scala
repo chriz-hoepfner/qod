@@ -2225,8 +2225,11 @@ abstract class AuthzEndToEndCases(
       Acme,
       "lake"
     ) match
-      case Left(err) => err should include("QoD: ")
-      case Right(t)  => fail(s"the read-only token wrote over FlightSQL: $t")
+      // alice holds RW on events (the rw token's INSERT below goes through): the ceiling clipped
+      // the token's set to its reads, so the node finds no grant left for the insert.
+      case Left(err) =>
+        err should include(s"QoD: user:alice lacks grants on $lake.main.events:insert")
+      case Right(t) => fail(s"the read-only token wrote over FlightSQL: $t")
     stack.flight(
       s"INSERT INTO $lake.main.events VALUES (201, 'rw')",
       "token",
