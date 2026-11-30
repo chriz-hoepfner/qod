@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Upgrading
+
+- **A credential that starts with `qod_pat_` is always read as a personal access token** on
+  FlightSQL and the Quack front door, as the bearer or as the Basic password: it is never tried as
+  a password or handed to the bearer chain. A user whose password starts with `qod_pat_` must
+  change it to connect there. The Quack front door accepts no token, so it refuses such a
+  credential.
+
 ### Added
 
 - **Modules can link the admin console to their own pages.** `ManagerModule.consoleLinks` (empty
@@ -14,6 +22,15 @@
   `{module, id, label, href, audience}`), which needs no credential: they are navigation only, and
   the page behind each one checks its own access. A hosted portal can now be reached from the
   console it opens.
+
+- **Personal access tokens work on FlightSQL.** JDBC (`token=<pat>`), ADBC and dbt-qod
+  (`username: token`, `password: <pat>`) and `qod sql` (`QOD_TOKEN`) can connect with a tenant user's
+  token. The token's databases, pools, roles, read-only ceiling, branch-only rule and expiry apply;
+  revoking it ends its open FlightSQL sessions. As on REST and MCP, a token session never uses the
+  admin SQL dialect (`CREATE USER`, `GRANT`, `UNDROP TABLE`, ...), so a token, a tenant admin's
+  included, cannot manage users, roles or grants over FlightSQL. A token restricted to MCP tools, a
+  row cap or a statement timeout is refused on FlightSQL, and so is a superuser's or staff member's
+  token.
 
 ## 0.15.3
 

@@ -1731,7 +1731,8 @@ object Main extends IOApp with LazyLogging:
             // Refused handshakes, as auth.login.failure (issue #202).
             handshakeAudit,
             // Branch targeting (Epic 1): the `branch` connection header.
-            lookupBranch = (tenant, parentDb, branch) => branchLookup(tenant, parentDb, branch)
+            lookupBranch = (tenant, parentDb, branch) => branchLookup(tenant, parentDb, branch),
+            patOf = patAuthenticator.resolve
           )
           srv.start()
           srv

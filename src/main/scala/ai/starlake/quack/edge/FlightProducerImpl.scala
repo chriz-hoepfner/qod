@@ -107,7 +107,8 @@ final class FlightProducerImpl(
       preferredNode: Option[String],
       prepareDurationMs: Option[Long],
       datasetSchema: Option[Schema],
-      exec: PreparedExec
+      exec: PreparedExec,
+      patId: Option[String]
   )
 
   /** Zero-field schema: the "dispatch through executeUpdate" marker, and the `parameter_schema`
@@ -451,7 +452,8 @@ final class FlightProducerImpl(
                 preferredNode = p.preferredNode,
                 prepareDurationMs = p.prepareDurationMs,
                 datasetSchema = p.datasetSchema,
-                exec = p
+                exec = p,
+                patId = e.patId
               )
             }
           case _ =>
@@ -478,7 +480,7 @@ final class FlightProducerImpl(
     val peer = Option(context.peerIdentity()).getOrElse("anonymous")
 
     liveSession(peer, noContext(peer)) match
-      case Right((ConnectionContext.Entry(poolKey, connId, user, _, _), eff)) =>
+      case Right((ConnectionContext.Entry(poolKey, connId, user, _, _, patId), eff)) =>
         // Registers the handle and answers the Prepare with the advertised schema (None: absent).
         // `answered` is what the Prepare result itself says, when it differs from `schema`.
         def prepared(
@@ -520,7 +522,16 @@ final class FlightProducerImpl(
         def probeThenPrepare(probeSql: String): Unit =
           scala.util.Try(
             router
-              .execute(connId, user, poolKey, probeSql, eff, recordExecution = false)
+              .execute(
+                connId,
+                user,
+                poolKey,
+                probeSql,
+                eff,
+                recordExecution = false,
+                patId = patId,
+                adminDispatch = patId.isEmpty
+              )
               .unsafeRunSync()
           ) match
             case scala.util.Success(Right(result)) =>
@@ -603,7 +614,9 @@ final class FlightProducerImpl(
                 call.poolKey,
                 probeSql,
                 call.effectiveSet,
-                recordExecution = false
+                recordExecution = false,
+                patId = call.patId,
+                adminDispatch = call.patId.isEmpty
               )
               .unsafeRunSync()
           ) match
@@ -683,7 +696,9 @@ final class FlightProducerImpl(
             p.sql,
             p.effectiveSet,
             p.preferredNode,
-            prepareDurationMs = p.prepareDurationMs
+            prepareDurationMs = p.prepareDurationMs,
+            patId = p.patId,
+            adminDispatch = p.patId.isEmpty
           )
           .unsafeToFuture()
           .onComplete {
@@ -815,9 +830,19 @@ final class FlightProducerImpl(
   ): Unit =
     val peer = Option(context.peerIdentity()).getOrElse("anonymous")
     liveSession(peer, noContext(peer)) match
-      case Right((ConnectionContext.Entry(poolKey, connId, user, _, _), eff)) =>
+      case Right((ConnectionContext.Entry(poolKey, connId, user, _, _, patId), eff)) =>
         val tablesAttempt = scala.util.Try(
-          router.execute(connId, user, poolKey, listSql, eff).unsafeRunSync()
+          router
+            .execute(
+              connId,
+              user,
+              poolKey,
+              listSql,
+              eff,
+              patId = patId,
+              adminDispatch = patId.isEmpty
+            )
+            .unsafeRunSync()
         )
         tablesAttempt match
           case scala.util.Failure(t) =>
@@ -827,7 +852,7 @@ final class FlightProducerImpl(
           case scala.util.Success(Right(listResult)) =>
             val rows        = collectRowsAndClose(listResult)
             val withSchemas = rows.map { case (cat, sch, name, typ) =>
-              val schemaBytes = probeTableSchema(connId, user, poolKey, cat, sch, name, eff)
+              val schemaBytes = probeTableSchema(connId, user, poolKey, cat, sch, name, eff, patId)
               (cat, sch, name, typ, schemaBytes)
             }
             emitTablesWithSchema(withSchemas, listener)
@@ -873,12 +898,25 @@ final class FlightProducerImpl(
       cat: String,
       sch: String,
       name: String,
-      effectiveSet: Option[ai.starlake.quack.ondemand.rbac.EffectiveSet] = None
+      effectiveSet: Option[ai.starlake.quack.ondemand.rbac.EffectiveSet] = None,
+      patId: Option[String] = None
   ): Array[Byte] =
     val ident = s""""${cat.replace("\"", "\"\"")}"."${sch
         .replace("\"", "\"\"")}"."${name.replace("\"", "\"\"")}""""
     val probe = s"SELECT * FROM $ident LIMIT 0"
-    scala.util.Try(router.execute(connId, user, poolKey, probe, effectiveSet).unsafeRunSync()) match
+    scala.util.Try(
+      router
+        .execute(
+          connId,
+          user,
+          poolKey,
+          probe,
+          effectiveSet,
+          patId = patId,
+          adminDispatch = patId.isEmpty
+        )
+        .unsafeRunSync()
+    ) match
       case scala.util.Success(Right(qr)) =>
         try
           // Drain one batch so the IPC schema message is fully parsed.
@@ -1127,10 +1165,22 @@ final class FlightProducerImpl(
           peer,
           noContext(peer, _ => "no pool bound to session; authenticate first")
         ) match
-          case Right((ConnectionContext.Entry(poolKey, connId, user, _, _), eff)) =>
+          case Right((ConnectionContext.Entry(poolKey, connId, user, _, _, patId), eff)) =>
             logger.debug(s"acceptPutStatement pool=$poolKey sql='${loggableSql(sql)}'")
             ackUpdateResult(
-              scala.util.Try(router.execute(connId, user, poolKey, sql, eff).unsafeRunSync()),
+              scala.util.Try(
+                router
+                  .execute(
+                    connId,
+                    user,
+                    poolKey,
+                    sql,
+                    eff,
+                    patId = patId,
+                    adminDispatch = patId.isEmpty
+                  )
+                  .unsafeRunSync()
+              ),
               ackStream,
               "acceptPutStatement"
             )
@@ -1167,7 +1217,9 @@ final class FlightProducerImpl(
                     p.sql,
                     p.effectiveSet,
                     p.preferredNode,
-                    prepareDurationMs = p.prepareDurationMs
+                    prepareDurationMs = p.prepareDurationMs,
+                    patId = p.patId,
+                    adminDispatch = p.patId.isEmpty
                   )
                   .unsafeRunSync()
               ),
@@ -1643,7 +1695,7 @@ final class FlightProducerImpl(
       sql: String
   ): Option[Schema] =
     liveSession(peer, noContext(peer)) match
-      case Right((ConnectionContext.Entry(poolKey, connId, user, _, _), eff)) =>
+      case Right((ConnectionContext.Entry(poolKey, connId, user, _, _, patId), eff)) =>
         val probeSqlOpt: Option[String] = strategyOf(sql) match
           case PrepareStrategy.SkipExecute | PrepareStrategy.Unprobed => None
           case PrepareStrategy.ProbeWrap(probe)                       => Some(probe)
@@ -1651,7 +1703,16 @@ final class FlightProducerImpl(
         probeSqlOpt.map { probeSql =>
           scala.util.Try(
             router
-              .execute(connId, user, poolKey, probeSql, eff, recordExecution = false)
+              .execute(
+                connId,
+                user,
+                poolKey,
+                probeSql,
+                eff,
+                recordExecution = false,
+                patId = patId,
+                adminDispatch = patId.isEmpty
+              )
               .unsafeRunSync()
           ) match
             case scala.util.Success(Right(result)) =>
@@ -1700,10 +1761,22 @@ final class FlightProducerImpl(
   ): Unit =
     val peer = Option(context.peerIdentity()).getOrElse("anonymous")
     liveSession(peer, noContext(peer)) match
-      case Right((ConnectionContext.Entry(poolKey, connId, user, _, _), eff)) =>
+      case Right((ConnectionContext.Entry(poolKey, connId, user, _, _, patId), eff)) =>
         logger.debug(s"runStatement pool=$poolKey sql='${loggableSql(sql)}'")
         val outcome =
-          scala.util.Try(router.execute(connId, user, poolKey, sql, eff).unsafeRunSync())
+          scala.util.Try(
+            router
+              .execute(
+                connId,
+                user,
+                poolKey,
+                sql,
+                eff,
+                patId = patId,
+                adminDispatch = patId.isEmpty
+              )
+              .unsafeRunSync()
+          )
         outcome match
           case scala.util.Failure(t) =>
             listener.error(internalError("router.execute", t))
