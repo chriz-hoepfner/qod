@@ -115,10 +115,15 @@ final class EdgeHandshake(
       case Right(bound)                                                       => Right(bound)
       case Left(EdgeHandshake.Refused(f: HandshakeFailure.Unavailable, _, _)) => Left(f)
       case Left(EdgeHandshake.Refused(failure, reason, who))                  =>
+        // A token's Basic user name is whatever the client typed ('token' or anything else):
+        // only the owner the token resolved to (decidePat's Who) names the user.
+        val named =
+          if EdgeHandshake.patTokenOf(bearer, basicPair).isDefined then who.user
+          else who.user.orElse(basicPair.map(_._1))
         audit.refused(
           edge,
           HandshakeRefusal(
-            user = who.user.orElse(basicPair.map(_._1)),
+            user = named,
             tenant = who.tenant.orElse(tenantHdr.map(_.trim)),
             pool = who.pool.orElse(poolHdr.map(_.trim)),
             superuser = superuser,

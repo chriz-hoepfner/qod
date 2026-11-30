@@ -4,7 +4,7 @@ import ai.starlake.quack.model.PoolKey
 import ai.starlake.quack.ondemand.auth.{PatPrincipal, SessionScope, TokenRestriction}
 import ai.starlake.quack.ondemand.rbac.{AuthorizedHandshake, AuthzRequest, EffectiveSet}
 import ai.starlake.quack.ondemand.state.RbacUser
-import ai.starlake.quack.ondemand.telemetry.HandshakeAudit
+import ai.starlake.quack.ondemand.telemetry.{AuditEvent, HandshakeAudit}
 import ai.starlake.quack.ondemand.api.SessionTokenStore.LookupResult
 import ai.starlake.quack.edge.authz.PolicyClock
 import ai.starlake.quack.model.Tenant
@@ -31,7 +31,11 @@ class EdgeHandshakePatSpec extends AnyFlatSpec with Matchers:
   ) = PatPrincipal(user, "pat-1", SessionScope(false, Set.empty), isAdmin = false, restriction)
 
   /** The handshake under test, with the PAT `p` behind [[Token]]; records each AuthzRequest. */
-  private def handshake(p: Option[PatPrincipal], seen: collection.mutable.Buffer[AuthzRequest]) =
+  private def handshake(
+      p: Option[PatPrincipal],
+      seen: collection.mutable.Buffer[AuthzRequest],
+      audit: HandshakeAudit = HandshakeAudit.noop
+  ) =
     new EdgeHandshake(
       InMemoryAuthService.acceptingAnyPassword(),
       lookupPool = (t, pool) =>
@@ -43,7 +47,7 @@ class EdgeHandshakePatSpec extends AnyFlatSpec with Matchers:
       ,
       versions = PolicyClock.zero,
       sessionLookup = _ => LookupResult.Invalid,
-      audit = HandshakeAudit.noop,
+      audit = audit,
       patOf = t => if t == Token then p else None
     )
 
@@ -144,4 +148,23 @@ class EdgeHandshakePatSpec extends AnyFlatSpec with Matchers:
     plain
       .authenticate(None, Some(("alice", Token)), Some("bi"), Some("acme"), false, None)
       .map(_.patId) shouldBe Left(HandshakeFailure.Unauthenticated(EdgeHandshake.PatInvalid))
+  }
+
+  "a refused PAT's audit row" should "name the token's owner, never the Basic user name sent" in {
+    val rows  = collection.mutable.Buffer.empty[AuditEvent]
+    val audit = new HandshakeAudit(e => rows.synchronized { rows += e; () })
+    // Unknown token: nothing names a user, whatever the client put before the password.
+    handshake(None, collection.mutable.Buffer.empty, audit)
+      .authenticate(None, Some(("mallory", Token)), Some("bi"), Some("acme"), false, Some("h1"))
+    // Resolved token, refused afterwards (a tenant it does not belong to): its owner.
+    handshake(Some(principal()), collection.mutable.Buffer.empty, audit)
+      .authenticate(None, Some(("token", Token)), Some("bi"), Some("globex"), false, Some("h2"))
+    // Resolved token, an invented user name: its owner, not the name sent.
+    handshake(Some(principal()), collection.mutable.Buffer.empty, audit)
+      .authenticate(None, Some(("mallory", Token)), Some("bi"), Some("acme"), false, Some("h3"))
+    rows.toList.map(e => (e.actor, e.detail.get("username"))) shouldBe List(
+      ("anonymous", None),
+      ("alice", Some("alice")),
+      ("alice", Some("alice"))
+    )
   }
