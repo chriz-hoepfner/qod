@@ -204,8 +204,14 @@
       "min_from_version": "0.10.0",
       "rollback_without_restore": true,
       "rollback_blocked_by": [],
-      "notes": "https://github.com/starlake-ai/quack-on-demand/blob/v0.15.4/CHANGELOG.md",
-      "steps": []
+      "notes": "https://github.com/starlake-ai/qod/blob/v0.15.4/CHANGELOG.md#upgrading",
+      "steps": [
+        {
+          "when": "after",
+          "boot_refuses_until_done": false,
+          "text": "Restart every node: the nested-schema refusals of this release apply only to a node started by it."
+        }
+      ]
     }
   ]
 }

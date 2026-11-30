@@ -10,6 +10,9 @@
   change it to connect there. The Quack front door accepts no token, so it refuses such a
   credential.
 
+- **Restart every node after upgrading.** The nested-schema refusals below apply only to a node
+  started by this release.
+
 ### Added
 
 - **Modules can link the admin console to their own pages.** `ManagerModule.consoleLinks` (empty
@@ -31,6 +34,17 @@
   included, cannot manage users, roles or grants over FlightSQL. A token restricted to MCP tools, a
   row cap or a statement timeout is refused on FlightSQL, and so is a superuser's or staff member's
   token.
+
+### Fixed
+
+- **qod-node refuses history reads and drops that reach a nested schema.** QoD does not support
+  nested schemas (DuckDB 2.0 and DuckLake 1.1), and the node already refused every statement on an
+  entry of one. It now also refuses a read of a nested schema's table at a snapshot before the table
+  was dropped or replaced (an `AT` read, or DuckLake's change feed), and, for every principal, a
+  `DROP SCHEMA` of a schema that holds nested schemas, whose `CASCADE` would drop them too. No
+  statement sent through QoD creates a nested schema; one can still exist in a catalog that another
+  DuckDB client writes to, or that a superuser's init SQL changed, and only such a client can remove
+  it.
 
 ## 0.15.3
 
