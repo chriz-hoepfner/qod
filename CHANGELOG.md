@@ -15,6 +15,12 @@
   the page behind each one checks its own access. A hosted portal can now be reached from the
   console it opens.
 
+- **Personal access tokens work on FlightSQL.** JDBC (`token=<pat>`), ADBC and dbt-qod
+  (`username: token`, `password: <pat>`) and `qod sql` (`QOD_TOKEN`) can connect with a tenant user's
+  token. The token's databases, pools, roles, read-only ceiling, branch-only rule and expiry apply;
+  revoking it ends its open FlightSQL sessions. A token restricted to MCP tools, a row cap or a
+  statement timeout is refused on FlightSQL, and so is a superuser's or staff member's token.
+
 ## 0.15.3
 
 ### Upgrading
