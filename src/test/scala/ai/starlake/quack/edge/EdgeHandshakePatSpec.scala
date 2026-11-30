@@ -92,6 +92,12 @@ class EdgeHandshakePatSpec extends AnyFlatSpec with Matchers:
       Left(HandshakeFailure.Unauthenticated(EdgeHandshake.PatNotTenant))
   }
 
+  it should "bind with its owner's tenant named in any case" in {
+    val out = handshake(Some(principal()), collection.mutable.Buffer.empty)
+      .authenticate(Some(Token), None, Some("bi"), Some("ACME"), false, None)
+    out.map(_.poolKey) shouldBe Right(PoolKey("acme", "acme_db", "bi"))
+  }
+
   it should "be refused for another tenant than its owner's" in {
     val out = handshake(Some(principal()), collection.mutable.Buffer.empty)
       .authenticate(Some(Token), None, Some("bi"), Some("globex"), false, None)

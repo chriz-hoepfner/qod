@@ -171,7 +171,7 @@ final class EdgeHandshake(
             p.restriction.flightSqlRefusal match
               case Some(why) =>
                 refuse(HandshakeFailure.Unauthorized(why), HandshakeAudit.NoPoolAccess, who)
-              case None if hdrTenant.exists(_ != tenantId) =>
+              case None if hdrTenant.exists(!_.equalsIgnoreCase(tenantId)) =>
                 refuse(
                   HandshakeFailure.Unauthorized(
                     s"permission denied: user '${p.user.username}' is not registered in tenant " +
