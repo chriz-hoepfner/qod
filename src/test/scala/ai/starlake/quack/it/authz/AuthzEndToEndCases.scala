@@ -2213,17 +2213,22 @@ abstract class AuthzEndToEndCases(
 
   "a personal access token on FlightSQL" should "read, and write only without a ceiling" in {
     ready()
-    admin("lake", s"CREATE TABLE IF NOT EXISTS $lake.main.pat_flight (id INTEGER)")
     val ro = patOf("alice", "flight-ro", "verbCeiling" -> s("RO"))
     val rw = patOf("alice", "flight-rw")
     // Basic with the user `token`, as dbt-qod and ADBC send it.
-    stack.flight(s"SELECT count(*) FROM $lake.main.pat_flight", "token", ro, Acme, "lake") shouldBe
+    stack.flight(s"SELECT count(*) FROM $lake.main.events", "token", ro, Acme, "lake") shouldBe
       a[Right[?, ?]]
-    stack.flight(s"INSERT INTO $lake.main.pat_flight VALUES (1)", "token", ro, Acme, "lake") match
+    stack.flight(
+      s"INSERT INTO $lake.main.events VALUES (200, 'ro')",
+      "token",
+      ro,
+      Acme,
+      "lake"
+    ) match
       case Left(err) => err should include("QoD: ")
       case Right(t)  => fail(s"the read-only token wrote over FlightSQL: $t")
     stack.flight(
-      s"INSERT INTO $lake.main.pat_flight VALUES (2)",
+      s"INSERT INTO $lake.main.events VALUES (201, 'rw')",
       "token",
       rw,
       Acme,
