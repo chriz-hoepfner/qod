@@ -35,6 +35,22 @@ final case class TokenRestriction(
   def allowsPool(pool: String): Boolean = pools.forall(_.contains(pool))
   def allowsTool(tool: String): Boolean = tools.forall(_.contains(tool))
 
+  /** Why the FlightSQL wire cannot honour this token, if it cannot: the axes only the routed
+    * executor (MCP, REST) enforces. `databases` and `pools` are checked at the handshake; `roles`,
+    * `verbCeiling`, `branchOnly` and `dropAdmin` reach the node through the handshake's
+    * `AuthzRequest.restriction`.
+    */
+  def flightSqlRefusal: Option[String] =
+    val unsupported = List(
+      Option.when(tools.isDefined)("tools"),
+      Option.when(maxRows.isDefined)("maxRows"),
+      Option.when(stmtTimeoutMs.isDefined)("stmtTimeoutMs")
+    ).flatten
+    Option.when(unsupported.nonEmpty)(
+      s"this token restricts ${unsupported.mkString(", ")}, which FlightSQL cannot enforce: " +
+        "create a token without them for SQL tools"
+    )
+
 object TokenRestriction:
 
   /** The REST data edge's entry on the `tools` axis: a PAT whose `tools` list omits it cannot read
