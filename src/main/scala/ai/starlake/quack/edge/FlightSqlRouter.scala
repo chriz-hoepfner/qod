@@ -388,13 +388,15 @@ final class FlightSqlRouter(
         * can find and kill the statement (killByPats).
         */
       patId: Option[String] = None,
-      /** Gate on top of `adminExecutor` being wired: TAIL param, defaulted `true` so the raw
-        * FlightSQL wire (every `FlightProducerImpl` call site) is unaffected. `Main` sets this
+      /** Gate on top of `adminExecutor` being wired: TAIL param, defaulted `true`. `Main` sets this
         * `false` on the single `fsRouter.execute` call backing `PreviewExecutor` (preview, data
         * diff, restore, undrop, and the MCP `run_sql`/`describe_table` tools all route through that
         * one closure) so a claimed admin statement reaching it still takes the pre-dialect routed
         * path instead of the dialect's authorization, which does not account for PAT attenuation
-        * the way the routed ACL path does.
+        * the way the routed ACL path does. `FlightProducerImpl` passes `patId.isEmpty` for the same
+        * reason: a FlightSQL session opened with a personal access token never uses the dialect, so
+        * its claimed statements (UNDROP TABLE included) go to the node like any other, as on REST
+        * and MCP, and a password session keeps it.
         */
       adminDispatch: Boolean = true,
       /** Audit origin recorded on denial and write events and on the SessionOpened module event:

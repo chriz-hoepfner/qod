@@ -7,7 +7,7 @@ class TokenRestrictionFlightSqlSpec extends AnyFlatSpec with Matchers:
 
   private val none = TokenRestriction.Unrestricted
 
-  "flightSqlRefusal" should "accept the axes the handshake and the node enforce" in {
+  "flightSqlRefusal" should "accept the axes FlightSQL honours (dropAdmin: no admin dialect)" in {
     none.flightSqlRefusal shouldBe None
     none
       .copy(

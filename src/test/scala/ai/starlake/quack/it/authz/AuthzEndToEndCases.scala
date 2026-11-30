@@ -2259,6 +2259,26 @@ abstract class AuthzEndToEndCases(
       case Right(t)  => fail(s"a token for another database connected: $t")
   }
 
+  it should "never reach the admin SQL dialect, even a tenant admin's portal token" in {
+    ready()
+    // The portal's token shape: dropAdmin, no ceiling. On FlightSQL a token session runs no admin
+    // statement (as on REST and MCP), so it cannot mint an admin, nor anything the dialect does.
+    val portal = stack
+      .post(
+        "/api/auth/pat/create",
+        obj("name" -> s(s"flight-portal-$run"), "dropAdmin" -> Json.True),
+        token = session("erin")
+      )
+      .hcursor
+      .get[String]("token")
+      .fold(e => throw e, identity)
+    val minted = s"pat_minted_$run"
+    stack.flight(s"CREATE USER $minted PASSWORD 'x' ADMIN", "token", portal, Acme, "lake") match
+      case Left(_)  => ()
+      case Right(t) => fail(s"a token session ran CREATE USER over FlightSQL: $t")
+    stack.get(s"/api/user/list?tenant=$Acme").noSpaces should not include s"\"$minted\""
+  }
+
   // ---------- Phase D acceptance (Task 7): the deleted gateway screens' cases, on the node ----------
 
   "a superuser-only function" should "be refused to users, however it is reached" in {

@@ -20,7 +20,8 @@ final case class TokenRestriction(
     expiresAt: Option[Instant],
     /** Epic 1: WRITE/DDL statements are admitted only on a branch (never on a live tenant-db);
       * reads stay as granted. A parent's `true` cannot be lowered by a child. Enforced in the
-      * routed executor (MCP / REST callers); the raw FlightSQL wire has no token concept.
+      * routed executor (MCP / REST callers) and, for a FlightSQL token session, by the node's
+      * decide step.
       */
     branchOnly: Boolean = false
 ):
@@ -37,8 +38,10 @@ final case class TokenRestriction(
 
   /** Why the FlightSQL wire cannot honour this token, if it cannot: the axes only the routed
     * executor (MCP, REST) enforces. `databases` and `pools` are checked at the handshake; `roles`,
-    * `verbCeiling`, `branchOnly` and `dropAdmin` reach the node through the handshake's
-    * `AuthzRequest.restriction`.
+    * `verbCeiling` and `branchOnly` reach the node through the handshake's
+    * `AuthzRequest.restriction`. `dropAdmin` is not enforced by the node (its decide step only
+    * forwards it to OPA): it matters for the SQL admin dialect, which a FlightSQL session opened
+    * with a token never uses, as on REST and MCP.
     */
   def flightSqlRefusal: Option[String] =
     val unsupported = List(

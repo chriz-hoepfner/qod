@@ -130,7 +130,12 @@ object FlightEdgeHarness:
         * bundles those handles name.
         */
       keys: ai.starlake.quack.edge.authz.NodeKeys =
-        ai.starlake.quack.edge.authz.NodeKeys.ephemeral()
+        ai.starlake.quack.edge.authz.NodeKeys.ephemeral(),
+      /** The SQL admin dialect over the harness's supervisor, wired as `Main` wires it; None (the
+        * default) leaves it off.
+        */
+      adminExecutor: Option[PoolSupervisor => ai.starlake.quack.edge.admin.AdminStatementExecutor] =
+        None
   )
 
   /** Boot a [[FlightEdgeServer]] on an ephemeral loopback port: the edge binds port 0 and the
@@ -209,7 +214,8 @@ object FlightEdgeHarness:
       stmtInstruments = si,
       journal = wiring.journal,
       protectedWriteGuard = wiring.protectedWriteGuard,
-      metadataFilterRewriter = wiring.metadataFilterRewriter
+      metadataFilterRewriter = wiring.metadataFilterRewriter,
+      adminExecutor = wiring.adminExecutor.map(_(sup))
     )
 
     val authSvc = authService.getOrElse(
