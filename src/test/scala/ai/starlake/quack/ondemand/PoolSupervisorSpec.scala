@@ -879,6 +879,97 @@ class PoolSupervisorSpec extends AnyFlatSpec with Matchers:
     b.specs.size should be >= before + 2
   }
 
+  it should "start reconciling once its gate opens, as a follower promoted to leader" in {
+    val (sup, b) = freshSupervisorWithBackend()
+    sup.createTenant(Tenant("acme")).unsafeRunSync()
+    sup
+      .createTenantDb(
+        "acme",
+        "default",
+        TenantDbKind.InMemory,
+        Map.empty,
+        dataPath = "",
+        writerTrusted = true
+      )
+      .unsafeRunSync()
+    sup.createPool(key, RoleDistribution(0, 0, 1)).unsafeRunSync()
+    val before = b.specs.size
+    val gate   = new ObservedGate(open = false)
+
+    sup
+      .reconcileLoop(5.millis, gate.read)
+      .background
+      .use(_ =>
+        IO.blocking {
+          gate.awaitReads(open = false, 3)
+          b.specs.size shouldBe before
+          gate.set(open = true)
+          // the gate is read again only after the first open pass has finished
+          gate.awaitReads(open = true, 2)
+          b.specs.size should be > before
+        }
+      )
+      .unsafeRunSync()
+  }
+
+  it should "stop reconciling once its gate closes, as a leader that lost the lock" in {
+    val (sup, b) = freshSupervisorWithBackend()
+    sup.createTenant(Tenant("acme")).unsafeRunSync()
+    sup
+      .createTenantDb(
+        "acme",
+        "default",
+        TenantDbKind.InMemory,
+        Map.empty,
+        dataPath = "",
+        writerTrusted = true
+      )
+      .unsafeRunSync()
+    sup.createPool(key, RoleDistribution(0, 0, 1)).unsafeRunSync()
+    val before = b.specs.size
+    val gate   = new ObservedGate(open = true)
+
+    sup
+      .reconcileLoop(5.millis, gate.read)
+      .background
+      .use(_ =>
+        IO.blocking {
+          gate.awaitReads(open = true, 2)
+          b.specs.size should be > before
+          gate.set(open = false)
+          // every pass that read the gate open has finished once it is read closed
+          gate.awaitReads(open = false, 1)
+          val afterLastOpenPass = b.specs.size
+          gate.awaitReads(open = false, 4)
+          b.specs.size shouldBe afterLastOpenPass
+        }
+      )
+      .unsafeRunSync()
+  }
+
+  /** A reconcile gate that counts how often the loop read it open and closed. The loop reads it
+    * once per tick, so the counts tell which passes have run.
+    */
+  private final class ObservedGate(open: Boolean):
+    private val state       = new java.util.concurrent.atomic.AtomicBoolean(open)
+    private val openReads   = new java.util.concurrent.atomic.AtomicInteger
+    private val closedReads = new java.util.concurrent.atomic.AtomicInteger
+
+    def set(open: Boolean): Unit = state.set(open)
+
+    val read: () => Boolean = () =>
+      val value = state.get()
+      (if value then openReads else closedReads).incrementAndGet()
+      value
+
+    def awaitReads(open: Boolean, n: Int): Unit =
+      val reads      = if open then openReads else closedReads
+      val deadlineNs = System.nanoTime() + 10_000_000_000L
+      while reads.get() < n && System.nanoTime() < deadlineNs do Thread.sleep(2)
+      withClue(s"gate read ${if open then "open" else "closed"} within 10 s: ")(
+        reads.get() should be >= n
+      )
+
   "PoolSupervisor.reconcile" should "skip pools of a dataPath-blocked tenant-db" in {
     // Regression for the DuckLake dataPath guard: once ensureDuckLakeInitialized blocks a
     // tenant-db (DataPathMismatchException at boot), reconcile() must not keep retrying that

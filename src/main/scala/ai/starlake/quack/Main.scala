@@ -2363,8 +2363,11 @@ object Main extends IOApp with LazyLogging:
       // those pools (inverting leaves the REST/UI on an empty cache after boot); serve
       // provisioning creates through the supervisor AFTER it, before DuckLake init and reconcile.
       // Extracted so they run either at boot or later on promotion (haRefreshFiber
-      // tick); leaderDutiesDone guards against running twice.
-      val leaderDutiesDone       = new java.util.concurrent.atomic.AtomicBoolean(false)
+      // tick); leaderDutiesRunner runs them once per leadership term.
+      val leaderDutiesRunner =
+        new ai.starlake.quack.boot.LeaderDutiesRunner(() =>
+          coordinator.fold(Some(1L))(_.leaderTerm)
+        )
       def leaderDuties: IO[Unit] =
         val bootstrap = DemoBootstrapHook.run(
           env = k => sys.env.get(k).orElse(sys.props.get(k)),
@@ -2413,14 +2416,15 @@ object Main extends IOApp with LazyLogging:
           seedRevoked = IO.delay(sessionTokens.seedRevoked(store.listRevokedJti()))
         )
 
-      IO.delay(coordinator.foreach(_.tickNow())) *>
-        (if coordinator.forall(_.isLeader) then leaderDuties *> IO.delay(leaderDutiesDone.set(true))
-         else
-           IO.delay(
-             logger.info("ha: booting as follower; leader owns bootstrap/init/reconcile")
-           ) *>
-             IO.delay(sup.restore()) *>
-             IO.delay(sessionTokens.seedRevoked(store.listRevokedJti()))) *>
+      leaderDutiesRunner.boot(
+        firstTick = IO.delay(coordinator.foreach(_.tickNow())),
+        duties = leaderDuties,
+        follow = IO.delay(
+          logger.info("ha: booting as follower; leader owns bootstrap/init/reconcile")
+        ) *>
+          IO.delay(sup.restore()) *>
+          IO.delay(sessionTokens.seedRevoked(store.listRevokedJti()))
+      ) *>
         // One-shot purge at boot: single-manager mode never runs the HA leader's
         // periodic purge of expired denylist rows.
         IO.delay(store.purgeExpiredRevokedJti(java.time.Instant.now())) *>
@@ -2551,8 +2555,10 @@ object Main extends IOApp with LazyLogging:
                 val gracefulShutdown: IO[Unit] = shutdownCoordinator.gracefulShutdown
 
                 // Respawn nodes that die while the manager is up; under HA only the
-                // leader reconciles (the gate is true when HA is off).
-                val reconcileGate: () => Boolean = () => coordinator.forall(_.isLeader)
+                // leader reconciles, and only once the leader duties ran for its current
+                // term, so a promoted replica never spawns before provisioning and DuckLake
+                // init (the gate is true after boot when HA is off).
+                val reconcileGate: () => Boolean = () => leaderDutiesRunner.dutiesDoneForCurrentTerm
                 val reconcileFiber               =
                   if mgrCfg.reconcileIntervalSec > 0 then
                     logger.info(s"periodic reconcile every ${mgrCfg.reconcileIntervalSec}s")
@@ -2700,31 +2706,32 @@ object Main extends IOApp with LazyLogging:
                   case Some(c) =>
                     val period =
                       scala.concurrent.duration.DurationInt(mgrCfg.ha.topologyRefreshSec).seconds
-                    // On promotion, run the leader duties exactly once. A duty
-                    // failure neither sets the flag (retried next tick) nor aborts
+                    // On promotion, run the leader duties once per leadership term. A duty
+                    // failure neither marks the term done (retried next tick) nor aborts
                     // the rest of this tick's refresh.
-                    val promoteDuties: IO[Unit] =
-                      if c.isLeader && !leaderDutiesDone.get then
-                        (leaderDuties *> IO.delay(leaderDutiesDone.set(true)))
+                    leaderDutiesRunner
+                      .refreshLoop(
+                        duties = leaderDuties,
+                        dutiesFailed = t =>
+                          IO.delay(
+                            logger.warn(
+                              s"ha promotion: leader duties failed, will retry next tick: ${t.getMessage}"
+                            )
+                          ),
+                        refresh = IO
+                          .blocking {
+                            sup.restore()
+                            sessionTokens.seedRevoked(store.listRevokedJti())
+                            if c.isLeader then store.purgeExpiredRevokedJti(java.time.Instant.now())
+                          }
                           .handleErrorWith(t =>
                             IO.delay(
-                              logger.warn(
-                                s"ha promotion: leader duties failed, will retry next tick: ${t.getMessage}"
-                              )
+                              logger.warn(s"ha refresh: pass failed, continuing: ${t.getMessage}")
                             )
-                          )
-                      else IO.unit
-                    (promoteDuties *> IO
-                      .blocking {
-                        sup.restore()
-                        sessionTokens.seedRevoked(store.listRevokedJti())
-                        if c.isLeader then store.purgeExpiredRevokedJti(java.time.Instant.now())
-                      }
-                      .handleErrorWith(t =>
-                        IO.delay(
-                          logger.warn(s"ha refresh: pass failed, continuing: ${t.getMessage}")
-                        )
-                      ) *> IO.sleep(period)).foreverM.void.start
+                          ),
+                        period = period
+                      )
+                      .start
                   case None => IO.unit.start
 
                 val journalFiber =

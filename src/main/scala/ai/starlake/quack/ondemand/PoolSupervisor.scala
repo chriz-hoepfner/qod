@@ -1318,15 +1318,19 @@ final class PoolSupervisor(
     * manager is up is respawned on the next tick. A throwing tick is logged and swallowed so one
     * bad pass doesn't kill the loop. Started as a cancelable fiber by `Main`; cancellation is
     * normal shutdown. Drained pools (zero distribution) are left alone. Each pass first retries the
-    * DuckLake inits a catalog lock timeout left pending ([[retryPendingDuckLakeInit]]).
+    * DuckLake inits a catalog lock timeout left pending ([[retryPendingDuckLakeInit]]). `gate` is
+    * read at the start of each pass, not once, so an HA replica starts reconciling on the first
+    * tick after it may lead and stops on the first tick after it may not.
     */
   def reconcileLoop(
       interval: scala.concurrent.duration.FiniteDuration,
       gate: () => Boolean = () => true
   ): IO[Unit] =
-    ((if gate() then retryPendingDuckLakeInit() *> reconcile() else IO.unit).handleErrorWith { t =>
-      IO.delay(logger.warn(s"reconcile loop: pass failed, continuing: ${t.getMessage}"))
-    } *> IO.sleep(interval)).foreverM.void
+    (IO
+      .defer(if gate() then retryPendingDuckLakeInit() *> reconcile() else IO.unit)
+      .handleErrorWith { t =>
+        IO.delay(logger.warn(s"reconcile loop: pass failed, continuing: ${t.getMessage}"))
+      } *> IO.sleep(interval)).foreverM.void
 
   /** A pool whose lock another holder has (a teardown draining it) is skipped this pass: the next
     * pass takes it again ([[lockFor]]).

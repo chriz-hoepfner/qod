@@ -938,7 +938,11 @@ See docs/superpowers/specs/2026-08-11-demand-scale-out-policy-design.md.
 `QOD_HA_ENABLED=true` (helm: `replicaCount > 1`) runs N active-active managers.
 All replicas serve REST + FlightSQL; one holds a Postgres session advisory lock
 (`HaCoordinator`) and runs the singleton duties (reconcile respawns, bootstrap,
-`qod serve` provisioning, DuckLake init, revoked-jti purge). Pool mutations serialize across replicas via
+`qod serve` provisioning, DuckLake init, revoked-jti purge). Each acquisition of the lock starts a
+new leadership term (`HaCoordinator.leaderTerm`): `LeaderDutiesRunner` (`boot/`) runs the leader
+duties once per term, at boot or on the first refresh tick after a promotion, and the periodic
+reconcile runs only once they completed for the current term, so a promoted replica never spawns
+before provisioning and DuckLake init. Pool mutations serialize across replicas via
 per-pool advisory locks (`PoolLocker`; a single non-HA manager serializes them in-process
 through `PoolLocker.inProcess()`, so pool mutations are per-pool serialized on every runtime); caches propagate via LISTEN/NOTIFY on
 `qod_topology` / `qod_rbac` / `qod_revocation` with a periodic snapshot-refresh

@@ -83,6 +83,32 @@ class HaCoordinatorSpec extends AnyFlatSpec with Matchers:
     finally c.close()
   }
 
+  it should "hold no term while it follows and a new term each time it wins the lock" in {
+    requirePg()
+    val a = coordinator(); val b = coordinator()
+    try
+      a.tickNow(); b.tickNow()
+      val (leader, follower) = if a.isLeader then (a, b) else (b, a)
+      follower.leaderTerm shouldBe None
+      val first = leader.leaderTerm
+      first should not be empty
+      follower.close()
+      val admin = java.sql.DriverManager.getConnection(url, pgUser, pgPass)
+      try
+        val st = admin.prepareStatement(
+          "SELECT pg_terminate_backend(pid) FROM pg_stat_activity " +
+            "WHERE pid <> pg_backend_pid() AND application_name = 'qod-ha-coordinator'"
+        )
+        st.executeQuery()
+      finally admin.close()
+      // the next tick hits the dead socket and demotes; a later one wins the lock again
+      val deadline = System.nanoTime() + 10_000_000_000L
+      while leader.leaderTerm.forall(first.contains) && System.nanoTime() < deadline do
+        leader.tickNow(); Thread.sleep(100)
+      leader.leaderTerm.get should be > first.get
+    finally { a.close(); b.close() }
+  }
+
   it should "never resurrect after close()" in {
     requirePg()
     val a = coordinator()
