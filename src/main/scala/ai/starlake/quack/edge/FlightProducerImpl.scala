@@ -478,7 +478,7 @@ final class FlightProducerImpl(
     val peer = Option(context.peerIdentity()).getOrElse("anonymous")
 
     liveSession(peer, noContext(peer)) match
-      case Right((ConnectionContext.Entry(poolKey, connId, user, _, _), eff)) =>
+      case Right((ConnectionContext.Entry(poolKey, connId, user, _, _, _), eff)) =>
         // Registers the handle and answers the Prepare with the advertised schema (None: absent).
         // `answered` is what the Prepare result itself says, when it differs from `schema`.
         def prepared(
@@ -815,7 +815,7 @@ final class FlightProducerImpl(
   ): Unit =
     val peer = Option(context.peerIdentity()).getOrElse("anonymous")
     liveSession(peer, noContext(peer)) match
-      case Right((ConnectionContext.Entry(poolKey, connId, user, _, _), eff)) =>
+      case Right((ConnectionContext.Entry(poolKey, connId, user, _, _, _), eff)) =>
         val tablesAttempt = scala.util.Try(
           router.execute(connId, user, poolKey, listSql, eff).unsafeRunSync()
         )
@@ -1127,7 +1127,7 @@ final class FlightProducerImpl(
           peer,
           noContext(peer, _ => "no pool bound to session; authenticate first")
         ) match
-          case Right((ConnectionContext.Entry(poolKey, connId, user, _, _), eff)) =>
+          case Right((ConnectionContext.Entry(poolKey, connId, user, _, _, _), eff)) =>
             logger.debug(s"acceptPutStatement pool=$poolKey sql='${loggableSql(sql)}'")
             ackUpdateResult(
               scala.util.Try(router.execute(connId, user, poolKey, sql, eff).unsafeRunSync()),
@@ -1643,7 +1643,7 @@ final class FlightProducerImpl(
       sql: String
   ): Option[Schema] =
     liveSession(peer, noContext(peer)) match
-      case Right((ConnectionContext.Entry(poolKey, connId, user, _, _), eff)) =>
+      case Right((ConnectionContext.Entry(poolKey, connId, user, _, _, _), eff)) =>
         val probeSqlOpt: Option[String] = strategyOf(sql) match
           case PrepareStrategy.SkipExecute | PrepareStrategy.Unprobed => None
           case PrepareStrategy.ProbeWrap(probe)                       => Some(probe)
@@ -1700,7 +1700,7 @@ final class FlightProducerImpl(
   ): Unit =
     val peer = Option(context.peerIdentity()).getOrElse("anonymous")
     liveSession(peer, noContext(peer)) match
-      case Right((ConnectionContext.Entry(poolKey, connId, user, _, _), eff)) =>
+      case Right((ConnectionContext.Entry(poolKey, connId, user, _, _, _), eff)) =>
         logger.debug(s"runStatement pool=$poolKey sql='${loggableSql(sql)}'")
         val outcome =
           scala.util.Try(router.execute(connId, user, poolKey, sql, eff).unsafeRunSync())
