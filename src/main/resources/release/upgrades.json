@@ -199,17 +199,22 @@
       ]
     },
     {
-      "version": "0.15.4",
+      "version": "0.16.0",
       "changesets": [],
       "min_from_version": "0.10.0",
       "rollback_without_restore": true,
       "rollback_blocked_by": [],
-      "notes": "https://github.com/starlake-ai/qod/blob/v0.15.4/CHANGELOG.md#upgrading",
+      "notes": "https://github.com/starlake-ai/qod/blob/v0.16.0/CHANGELOG.md#upgrading",
       "steps": [
+        {
+          "when": "before",
+          "boot_refuses_until_done": false,
+          "text": "A user whose password starts with qod_pat_ must change it: FlightSQL and the Quack front door now read such a credential as a personal access token only."
+        },
         {
           "when": "after",
           "boot_refuses_until_done": false,
-          "text": "Restart every node: the nested-schema refusals of this release apply only to a node started by it."
+          "text": "Restart every node: the nested-schema refusals and the refusal of '.' and '..' segments in remote paths apply only to a node started by this release."
         }
       ]
     }
