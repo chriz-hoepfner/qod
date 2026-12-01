@@ -200,7 +200,7 @@
     },
     {
       "version": "0.16.0",
-      "changesets": [],
+      "changesets": ["0063-fleet-heartbeat-node-token"],
       "min_from_version": "0.10.0",
       "rollback_without_restore": true,
       "rollback_blocked_by": [],
