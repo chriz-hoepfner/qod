@@ -217,6 +217,15 @@
           "text": "Restart every node: the nested-schema refusals and the refusal of '.' and '..' segments in remote paths apply only to a node started by this release."
         }
       ]
+    },
+    {
+      "version": "0.16.1",
+      "changesets": [],
+      "min_from_version": "0.10.0",
+      "rollback_without_restore": true,
+      "rollback_blocked_by": [],
+      "notes": "https://github.com/starlake-ai/quack-on-demand/blob/v0.16.1/CHANGELOG.md",
+      "steps": []
     }
   ]
 }
