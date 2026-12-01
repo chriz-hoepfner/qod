@@ -1,5 +1,141 @@
 # Changelog
 
+
+
+## Unreleased
+
+### Upgrading
+
+- **Liquibase 0062 names every stored row policy and is one way.** Each policy becomes `<role>_all`
+  (the role name lowercased, cut to 50 characters; `_2`, `_3` on a clash within a table). Rolling
+  back needs a restore, so back up the control-plane database first.
+- **Scripts and clients must change.** Admin SQL using `FOR ROLE` in a policy statement or
+  `CREATE OR REPLACE ROW POLICY` is refused with a hint and must be rewritten. REST
+  (`/api/role/row-policy/create`) and MCP (`create_row_policy`) callers must send a `name`.
+  `SHOW ROW POLICIES` now lists the name first and adds the command, so a script reading its
+  columns by position must change.
+- **Finish the rollout before creating, altering or dropping row policies:** an older replica's
+  `CREATE OR REPLACE ROW POLICY ... FOR ROLE` replaces one of the role's policies on the table and
+  deletes the others, its `DROP ROW POLICY ON <table> FOR ROLE <role>` deletes every policy of that
+  role on the table, named ones included, and its creates fail.
+- **Upgrade the `qod` CLI:** `qod role row-policy create` needs `--name`.
+
+### Breaking
+
+- **Row policies take PostgreSQL's syntax and are named.** `CREATE ROW POLICY <name> ON
+  <table> [FOR ALL | SELECT] TO <role> USING (...)` creates one; `ALTER ROW POLICY <name> ON <table>`
+  changes its role or predicate or (`RENAME TO`) its name; `DROP ROW POLICY <name> ON <table>` drops
+  it. A name is unique per tenant and table; several policies of one role on one table combine with
+  OR. `FOR ROLE` (row and column policies) and `CREATE OR REPLACE ROW POLICY` are refused with a hint;
+  column policies take `TO <role>`. Every stored row policy is named `<role>_all` (`_2`, ... on a
+  clash). REST, MCP, the manifest and `qod role row-policy` carry `name` and `command`; a manifest
+  entry without a name gets one the same way, so older backups import. `FOR INSERT`, `FOR UPDATE`,
+  `FOR DELETE` and `WITH CHECK` are parsed and refused until governed writes ship. Liquibase 0062 is
+  one way: back up the control-plane database first.
+
+### Added
+
+- **Row policy names in the console, MCP and CLI.** The role's row-policy section shows name and
+  command, and the edit form renames a policy, moves it to another role and changes its predicate.
+  `update_row_policy` (MCP) and `qod role row-policy update` take `name` and `role_id` beside the
+  predicate.
+
+### Fixed
+
+- **A fleet release no longer clears a claim made after it was read.** A node start, the orphan
+  release of a leader's discovery and a drain identified a claim by its node id (with the epoch,
+  which restarts when a server is removed and joins again), so a release could clear a newer claim
+  of the same node, made by another manager or after a re-join, and a start could take a newer
+  claim's node for its own. A claim is now its server, its node id and its assignment's random
+  token: a start whose claim was replaced fails as a lost claim, and its cleanup releases only its
+  own claim. The orphan release judges again at the write whether the claim is still unconfirmed,
+  not `running` and not tracked by a node row, so a maintenance or merge node that reports `running`
+  meanwhile is kept, and so is a node whose start returned meanwhile: a start writes its node row
+  only while its claim holds, under the same server row lock the release takes, and a change of a
+  node's max concurrency never writes a row that the start has not published (the published row
+  takes the value). A drain marks its server unschedulable and releases what it holds in one
+  transaction, so it never releases a claim made after an undrain or a node moved to another server.
+  These guarantees hold once every manager runs this release and no write of an older one is still
+  in flight: an older manager releases by node id. No schema change.
+
+## 0.16.1
+
+### Upgrading
+
+- **Restart every node after upgrading: this release speaks node protocol 11** (session handle
+  version 9). A node an earlier release started refuses this manager's handles, the health probe's
+  included, so it is never routed to until it restarts; on Kubernetes pull this release's node
+  image, and fleet servers need this release's `qod fleet join`. Only a protocol 11 node refuses a
+  tenant's read of a table's `filename` column and keeps file names out of EXPLAIN ANALYZE (see
+  Security), which is why an older one may not serve.
+
+### Added
+
+- **Quick Connect in the admin console.** A tenant admin or a tenant user finds Quick Connect
+  (`/ui/connect`) at the top of the sidebar and lands there after signing in: pick a database (each
+  shown with its table count) and one of its pools, choose Read only or Read and write, create one
+  personal access token scoped to that database (90 days, never with the creator's admin
+  standing), and copy the finished setup of any tool
+  (the MCP clients, Python, DBeaver/JDBC, dbt, the qod CLI) for the chosen pool. A "Manage access
+  tokens" link opens Profile > Access tokens. Superusers and staff do not see it and keep their
+  landing. Branch databases are not offered.
+- **Copy icons on tokens and tool setups.** Quick Connect's new token has a copy icon on the right
+  of its field, and every tool setup, there and on Profile > Access tokens, has one in its top-right
+  corner; it turns to a check mark once copied. Quick Connect's "Copy your token now" warning is no
+  longer shown as a green success notice.
+- **`GET /api/profile/databases`** (`qod profile databases`): the databases a caller may connect
+  to, those of the pools `/api/profile/pools` lists, each with its table count, on the profile
+  allowlist so a tenant user can read it. `/api/database/list` entries carry `branchOf` (the
+  parent's id) on a branch.
+- **Module console links can sit under the Audit group.** `ConsoleLink` takes a `group`
+  (`ConsoleLinkGroup.Top`, the default: the top of the sidebar as before; or
+  `ConsoleLinkGroup.Audit`: inside the Audit group, after its own entries, for the audiences that
+  see Audit). `GET /api/config/client` carries it on each `consoleLinks` entry (`group`: `top` or
+  `audit`), and the link panel opens a grouped link like a top one. A hosted product can list its
+  Billing page beside Statements and Usage.
+
+### Changed
+
+- **Under a column or a row policy, MCP shows a member the author and message of their own commits only**
+  (#314). In `table_history` and `list_snapshots`, a member holding either policy now gets
+  `author` and `commitMessage` as null on every commit but their own, one stamped exactly
+  `tenant:<tenant id>/user:<user name>` (case included); a commit with no author counts as not
+  their own. The snapshot id, date and kind of change stay. `list_snapshots` still nulls the
+  message of their own commit when the snapshot also touched a table they cannot read or has a
+  change that names no table. `list_snapshots` also leaves out of `tags`, for such a member, every
+  tag whose `createdBy` is set and is not exactly their user name: only a branch merge sets it, and
+  the tag's `merge-<branch>-<id>` name with its creator would give back the message and author. The
+  snapshot stays listed. Tags with no `createdBy`, such as those created by hand, stay, name
+  included. Members holding no policy, admins and superusers see what they saw, and counts and
+  table filtering are unchanged. The REST catalog endpoints and the `iceberg` arguments are
+  unchanged.
+
+### Security
+
+- **The operator's managed bucket is no longer shown to tenants.** With managed storage on, a caller
+  who is not a superuser (a tenant admin, a tenant user, their tokens, MCP) reads
+  `s3://<display bucket>/<tenant>_<name>-<id8>/` where the real bucket or endpoint would appear:
+  database, pool and catalog answers, and error texts (statement history, maintenance runs, branch
+  merges, restarts, SQL errors on FlightSQL, the native Quack front door, REST and MCP). A managed
+  database's `objectStore` comes back empty (it carried the operator's endpoint and access key id).
+  What a tenant wrote is not rewritten: query results (`run_sql`, previews), the SQL text in
+  statement history, an initSql a tenant wrote, and the part of an error that echoes the caller's
+  own statement or request read as written, so the answer to a correct guess of the bucket or
+  endpoint is the same as to a wrong one. A tenant's own bucket, endpoint or URL on the same
+  provider reads as written. A tenant admin who sends a shown value back keeps the stored one, and
+  a value that newly names the display bucket is refused with `400 masked_location`. qod-node now
+  refuses a tenant's statement that uses a table's `filename` virtual column (each row's data file
+  URL) anywhere in its plan, correlated subqueries, LATERAL and `unnest` included; an UPDATE,
+  DELETE or MERGE that uses it only as DuckLake's row id runs. EXPLAIN ANALYZE still runs for a
+  tenant, without the scans' file names (`Filename(s)`). DuckLake's metadata tables,
+  `ducklake_list_files`, `duckdb_secrets()`, `duckdb_databases()` and `current_setting()` were
+  already superuser-only. The display name is the new `managedObjectStore.displayBucket`
+  (`QOD_MANAGED_STORE_DISPLAY_BUCKET`, default `managed-storage`), which must be an S3 bucket name
+  other than the managed bucket: the manager refuses to start otherwise. The mask hides where the
+  data is; it does not keep a guessable name secret from a tenant whose statements reach that
+  bucket, since the object store's own answer differs. Use a bucket name and endpoint host with a
+  random part when that matters. Superusers see the real values.
+
 ## 0.16.0
 
 ### Upgrading
