@@ -149,6 +149,10 @@ final class PoolSupervisor(
       * with the manager's key, so its folder counts against every non-superuser.
       */
     managerS3KeyId: Option[String] = sys.env.get("QOD_S3_ACCESS_KEY_ID"),
+    /** The manager's environment, for the Azure credential-chain settings the nodes receive
+      * (`AzureCredentialChain`): [[azureAccountBlock]] reads them.
+      */
+    azureEnv: String => Option[String] = sys.env.get,
     /** The metastore, whether the row is encrypted, and whether a missing catalog database is
       * created (a row of QoD's own server only).
       */
@@ -781,9 +785,36 @@ final class PoolSupervisor(
     if backend.allowsLocalFiles then None
     else findTenantDb(key.tenant, key.tenantDb).flatMap(localFilesBlockOf)
 
-  /** What blocks `td`: its local data path, else a pre-init guard's refusal. */
+  /** Why `td`'s nodes could not sign its Azure data path: the credential chain is on with no
+    * `QOD_AZURE_ACCOUNT_NAME` and the path names no storage account, so the azure extension would
+    * throw an internal error at the first data read or write and invalidate the node's DuckDB
+    * (`AzureCredentialChain.accountMissing`). Read from the row and the manager's environment,
+    * which every replica shares with the nodes, so every replica agrees.
+    */
+  private def azureAccountBlock(td: TenantDb): Option[PoolSupervisor.BlockReason] =
+    val dataPath = dataPathOf(td)
+    runtime.AzureCredentialChain
+      .accountMissing(
+        dataPath,
+        ObjectStoreSecret.sql(td.objectStore, dataPath, td.kind.wireValue).nonEmpty,
+        azureEnv
+      )
+      .map(PoolSupervisor.BlockReason(_, runtime.AzureCredentialChain.AccountMissingFixes))
+
+  /** [[azureAccountBlock]] of `td`, as a sentence, for a lifecycle path that starts nodes of its
+    * own (a branch's).
+    */
+  def azureAccountBlockOf(td: TenantDb): Option[String] = azureAccountBlock(td).map(_.sentence)
+
+  /** [[azureAccountBlock]] of `key`'s database, as a sentence. */
+  private def azureAccountRefusal(key: PoolKey): Option[String] =
+    findTenantDb(key.tenant, key.tenantDb).flatMap(azureAccountBlock).map(_.sentence)
+
+  /** What blocks `td`: its local data path, an Azure path no node could sign, else a pre-init
+    * guard's refusal.
+    */
   private def blockOf(td: TenantDb): Option[PoolSupervisor.BlockReason] =
-    localFilesBlock(td).orElse(dataPathBlocked.get(td.id))
+    localFilesBlock(td).orElse(azureAccountBlock(td)).orElse(dataPathBlocked.get(td.id))
 
   /** True when `key`'s tenant-db is blocked ([[blockOf]]). False when the pool has no persisted row
     * (InMemory-only test pools): such a pool never wrote to the store, so it can't race a boot-time
@@ -1680,32 +1711,34 @@ final class PoolSupervisor(
     * merge node too: such a node could only start and fail.
     */
   def maintenanceNodeSpec(tenantName: String, tenantDbName: String): Option[NodeSpec] =
-    findTenantDb(tenantName, tenantDbName).filter(localFilesBlock(_).isEmpty).map { td =>
-      val key = PoolKey(tenantName, td.name, "__maint")
-      // A pod and Service name on Kubernetes, as nodeId below: no underscore, 63 characters at most.
-      val nodeId = s"maint-${td.name.replace('_', '-').take(36)}-${System.nanoTime()}"
-      // Borrow a serving pool's resolved config when one exists (s3 creds, kindWire, initSql).
-      val donor = pools.values.find(s => s.key.tenant == key.tenant && s.key.tenantDb == td.name)
-      val metastore = donor.map(_.metastore).getOrElse(effectiveMetastoreFor(tenantName, td.name))
-      val s3        = donor.map(_.s3).getOrElse(td.objectStore)
-      val dataPath  = metastore.getOrElse("dataPath", "")
-      val kindWire  = donor.map(_.kindWire).getOrElse(td.kind.wireValue)
-      NodeSpec(
-        poolKey = key,
-        nodeId = nodeId,
-        role = Role.Dual,
-        metastore = metastore,
-        s3 = s3,
-        maxConcurrent = 1,
-        kindWire = kindWire,
-        extraSetupSql = donor.map(_.extraSetupSql).getOrElse(""),
-        tenantDbInitSql = donor.map(_.dbInitSql).getOrElse(""),
-        tenantDbInitTrusted = donor.exists(_.dbInitSqlTrusted),
-        tenantPoolInitSql = donor.map(_.initSql).getOrElse(""),
-        tenantPoolInitTrusted = donor.exists(_.initSqlTrusted),
-        objectStoreSql = ObjectStoreSecret.sql(s3, dataPath, kindWire)
-      )
-    }
+    findTenantDb(tenantName, tenantDbName)
+      .filter(td => localFilesBlock(td).isEmpty && azureAccountBlock(td).isEmpty)
+      .map { td =>
+        val key = PoolKey(tenantName, td.name, "__maint")
+        // A pod and Service name on Kubernetes, as nodeId below: no underscore, 63 characters at most.
+        val nodeId = s"maint-${td.name.replace('_', '-').take(36)}-${System.nanoTime()}"
+        // Borrow a serving pool's resolved config when one exists (s3 creds, kindWire, initSql).
+        val donor = pools.values.find(s => s.key.tenant == key.tenant && s.key.tenantDb == td.name)
+        val metastore = donor.map(_.metastore).getOrElse(effectiveMetastoreFor(tenantName, td.name))
+        val s3        = donor.map(_.s3).getOrElse(td.objectStore)
+        val dataPath  = metastore.getOrElse("dataPath", "")
+        val kindWire  = donor.map(_.kindWire).getOrElse(td.kind.wireValue)
+        NodeSpec(
+          poolKey = key,
+          nodeId = nodeId,
+          role = Role.Dual,
+          metastore = metastore,
+          s3 = s3,
+          maxConcurrent = 1,
+          kindWire = kindWire,
+          extraSetupSql = donor.map(_.extraSetupSql).getOrElse(""),
+          tenantDbInitSql = donor.map(_.dbInitSql).getOrElse(""),
+          tenantDbInitTrusted = donor.exists(_.dbInitSqlTrusted),
+          tenantPoolInitSql = donor.map(_.initSql).getOrElse(""),
+          tenantPoolInitTrusted = donor.exists(_.initSqlTrusted),
+          objectStoreSql = ObjectStoreSecret.sql(s3, dataPath, kindWire)
+        )
+      }
 
   // ---------- Branches (Epic 1) ----------
 
@@ -3133,9 +3166,13 @@ final class PoolSupervisor(
     * row, and the row is blocked, so a backup always restores.
     */
   private def localFilesCreateRefusal(td: TenantDb): Option[SupervisorError] =
-    localFilesBlock(td).map(b =>
-      SupervisorError.LocalFilesOff(s"this database cannot run: ${b.sentence}")
-    )
+    localFilesBlock(td)
+      .map(b => SupervisorError.LocalFilesOff(s"this database cannot run: ${b.sentence}"))
+      .orElse(
+        azureAccountBlock(td).map(b =>
+          SupervisorError.AzureAccountRequired(s"this database cannot run: ${b.sentence}")
+        )
+      )
 
   /** Stamp the deleted tenant-db's managed-prefix tombstone: `deletedAt` now, `purgeEligibleAt`
     * `retainDays` later (or now when the caller asked for an immediate purge). The retention window
@@ -3327,7 +3364,8 @@ final class PoolSupervisor(
             }
         // An update that leaves a row as blocked as it found it stays open: it may be the fix.
         val blockedByUpdate =
-          if localFilesBlock(td).isDefined then None else localFilesCreateRefusal(merged)
+          if localFilesBlock(td).orElse(azureAccountBlock(td)).isDefined then None
+          else localFilesCreateRefusal(merged)
         // A defaultDatabase the row would hold that names another catalog than its nodes resolve
         // in: refused when the update sends one, or when it moves the catalog away from a stored
         // value that matched. A row stored with such a value keeps taking updates that leave both
@@ -3601,6 +3639,12 @@ final class PoolSupervisor(
             case Some(td) if localFilesBlock(td).isDefined =>
               IO.raiseError(
                 new PoolSupervisor.LocalFilesOff(localFilesBlockOf(td).getOrElse(""))
+              )
+            case Some(td) if azureAccountBlock(td).isDefined =>
+              IO.raiseError(
+                new PoolSupervisor.AzureAccountRequired(
+                  azureAccountBlock(td).map(_.sentence).getOrElse("")
+                )
               )
             case Some(td)
                 if pools.keys.exists(k =>
@@ -3996,9 +4040,12 @@ final class PoolSupervisor(
         // A new node could only start and fail: refused before any node stops, nothing written. A
         // scale that starts none still goes through.
         val localFilesOff = if rolesToAdd.isEmpty then None else localFilesRefusal(key)
+        val azureOff      = if rolesToAdd.isEmpty then None else azureAccountRefusal(key)
 
         if localFilesOff.isDefined then
           IO.raiseError(new PoolSupervisor.LocalFilesOff(localFilesOff.getOrElse("")))
+        else if azureOff.isDefined then
+          IO.raiseError(new PoolSupervisor.AzureAccountRequired(azureOff.getOrElse("")))
         else if toRemove.isEmpty && rolesToAdd.isEmpty then
           if newDist == state.distribution then IO.pure(state.nodes)
           else
@@ -4159,6 +4206,10 @@ final class PoolSupervisor(
         // It stays suspended: a node of it could only start and fail.
         case Some(_) if localFilesRefusal(key).isDefined =>
           IO.pure(Left(SupervisorError.LocalFilesOff(localFilesRefusal(key).getOrElse(""))))
+        case Some(_) if azureAccountRefusal(key).isDefined =>
+          IO.pure(
+            Left(SupervisorError.AzureAccountRequired(azureAccountRefusal(key).getOrElse("")))
+          )
         case Some(state) =>
           poolIdByKey.get(key).flatMap(poolRows.get) match
             case None =>
@@ -4311,6 +4362,10 @@ final class PoolSupervisor(
           // Before the stop: its replacement could only start and fail.
           case Some(_) if localFilesRefusal(key).isDefined =>
             IO.pure(Left(SupervisorError.LocalFilesOff(localFilesRefusal(key).getOrElse(""))))
+          case Some(_) if azureAccountRefusal(key).isDefined =>
+            IO.pure(
+              Left(SupervisorError.AzureAccountRequired(azureAccountRefusal(key).getOrElse("")))
+            )
           case Some(state) =>
             state.nodes.find(_.nodeId == nodeId) match
               case None =>
@@ -6000,6 +6055,16 @@ object PoolSupervisor:
 
   /** The REST code of a database whose data path is local while nodes have local files off. */
   val LocalFilesOffCode: String = "local_files_off"
+
+  /** The REST code of a database whose Azure data path no node could sign: the credential chain is
+    * on, `QOD_AZURE_ACCOUNT_NAME` is not set and the path names no storage account.
+    */
+  val AzureAccountRequiredCode: String = "azure_account_required"
+
+  /** A node of a database [[AzureAccountRequiredCode]] describes would have to start: no node was
+    * started. `reason` is the block's sentence.
+    */
+  final class AzureAccountRequired(reason: String) extends RuntimeException(reason)
 
   val TenantDisabledCode: String = "tenant_disabled"
 

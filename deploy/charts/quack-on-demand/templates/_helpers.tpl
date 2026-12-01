@@ -156,7 +156,40 @@ Refusals checked on every render (deployment.yaml includes this first):
   itself through its pod IP, the chart's Service has no verdict port, and one
   shared URL would send every node's verdict calls to a single replica.
 */}}
+{{/*
+azure.workloadIdentity.enabled as "true" or "", for a bool or a string value
+(--set-string and quoted values in values files give strings).
+*/}}
+{{- define "qod.azureWorkloadIdentity" -}}
+{{- with .Values.azure }}{{- with .workloadIdentity }}
+{{- if eq (toString .enabled) "true" }}true{{- end }}
+{{- end }}{{- end }}
+{{- end -}}
+
+{{/*
+The credential chain the manager and nodes receive (QOD_AZURE_CREDENTIAL_CHAIN):
+azure.credentialChain, else workload_identity when workload identity is on.
+*/}}
+{{- define "qod.azureChain" -}}
+{{- $chain := "" }}{{- with .Values.azure }}{{- $chain = toString (.credentialChain | default "") }}{{- end }}
+{{- if and (not $chain) (eq (include "qod.azureWorkloadIdentity" .) "true") }}{{- $chain = "workload_identity" }}{{- end }}
+{{- $chain -}}
+{{- end -}}
+
 {{- define "qod.validateValues" -}}
+{{- $azAccount := "" }}{{- with .Values.azure }}{{- $azAccount = toString (.accountName | default "") }}{{- end }}
+{{- $azChain := include "qod.azureChain" . }}
+{{- $azTok := "(cli|managed_identity|workload_identity|env|default)" }}
+{{- if and $azChain (not (regexMatch (printf "^%s(;%s)*$" $azTok $azTok) $azChain)) }}
+{{- fail "azure.credentialChain must be ';'-separated tokens of cli, managed_identity, workload_identity, env, default" }}
+{{- end }}
+{{- if and $azAccount (not (regexMatch "^[a-z0-9]{3,24}$" $azAccount)) }}
+{{- fail "azure.accountName must be 3 to 24 lowercase letters or digits" }}
+{{- end }}
+{{- $dataPath := toString (.Values.storage.dataPath | default "") }}
+{{- if and $azChain (not $azAccount) (regexMatch "(?i)^(az|azure|abfss)://[^/.]*(/|$)" $dataPath) }}
+{{- fail "storage.dataPath names no storage account while the Azure credential chain is on: set azure.accountName, or use a fully qualified path (az://<account>.blob.core.windows.net/<container>/ or abfss://<container>@<account>.dfs.core.windows.net/)" }}
+{{- end }}
 {{- with .Values.apiKey }}
 {{- $key := . }}
 {{- if kindIs "map" $key }}

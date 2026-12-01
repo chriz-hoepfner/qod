@@ -83,6 +83,7 @@ object BootFactories extends LazyLogging:
           serviceAccount = mgrCfg.k8s.serviceAccount,
           serviceType = mgrCfg.k8s.serviceType,
           runAsUser = mgrCfg.k8s.runAsUser,
+          azureWorkloadIdentity = mgrCfg.k8s.azureWorkloadIdentity,
           stopTimeoutSec = mgrCfg.k8s.stopTimeoutSec,
           nodeKeys = nodeKeys,
           nodeExtensions = mgrCfg.nodeExtensions,

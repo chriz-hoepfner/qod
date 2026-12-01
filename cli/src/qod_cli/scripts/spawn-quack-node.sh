@@ -269,6 +269,47 @@ CREATE OR REPLACE SECRET quack_azure (
   CONNECTION_STRING '$(sql_quote "$QOD_AZURE_CONNECTION_STRING")',
   SCOPE [$data_scopes]
 );"
+    elif [[ -z "${objectStoreSql:-}" && ( -n "${QOD_AZURE_CREDENTIAL_CHAIN:-}" || -n "${QOD_AZURE_ACCOUNT_NAME:-}" ) ]]; then
+      # No connection string, and the operator opted in (either variable set): the instance's own
+      # identity signs (AKS workload identity, a VM's managed identity) through the azure
+      # extension's credential chain. Opt-in, so a node that signs through its own initSql secret
+      # keeps doing so. The AZURE_* variables it reads reach a local node because
+      # LocalQuackBackend keeps AZURE_* (NodeSecretFiles.SdkPrefixes); on Kubernetes the workload
+      # identity webhook injects them. Same rules as AzureCredentialChain on the manager, checked
+      # again here since a fleet storeEnv carries both values.
+      az_tok='(cli|managed_identity|workload_identity|env|default)'
+      az_chain="${QOD_AZURE_CREDENTIAL_CHAIN:-workload_identity}"
+      if [[ ! "$az_chain" =~ ^$az_tok(\;$az_tok)*$ ]]; then
+        echo "ERROR: QOD_AZURE_CREDENTIAL_CHAIN must be ';'-separated tokens of cli, managed_identity, workload_identity, env, default." >&2
+        exit 1
+      fi
+      az_account="${QOD_AZURE_ACCOUNT_NAME:-}"
+      # The letters spelled out: a range such as a-z follows the locale's collation in bash.
+      if [[ -n "$az_account" && ! "$az_account" =~ ^[abcdefghijklmnopqrstuvwxyz0123456789]{3,24}$ ]]; then
+        echo "ERROR: QOD_AZURE_ACCOUNT_NAME must be 3 to 24 lowercase letters or digits." >&2
+        exit 1
+      fi
+      # A path whose authority (between :// and the first /) holds no '.' names no storage
+      # account: the azure extension then reads the account from the secret, and with none it
+      # throws an internal error at the first data read that invalidates the whole database.
+      az_rest="${dataPath#*://}"
+      if [[ -z "$az_account" && "${az_rest%%/*}" != *.* ]]; then
+        echo "ERROR: this database's Azure data path names no storage account: set QOD_AZURE_ACCOUNT_NAME, or use a fully qualified path (az://<account>.blob.core.windows.net/<container>/ or abfss://<container>@<account>.dfs.core.windows.net/)." >&2
+        exit 1
+      fi
+      account_line=""
+      if [[ -n "$az_account" ]]; then
+        account_line="
+  ACCOUNT_NAME '$(sql_quote "$az_account")',"
+      fi
+      set_data_scopes
+      STORAGE_SQL="$STORAGE_SQL
+CREATE OR REPLACE SECRET quack_azure (
+  TYPE azure,
+  PROVIDER credential_chain,
+  CHAIN '$(sql_quote "$az_chain")',$account_line
+  SCOPE [$data_scopes]
+);"
     fi
     ;;
 esac

@@ -367,6 +367,16 @@ final class PoolHandlers(
                               ErrorResponse(PoolSupervisor.LocalFilesOffCode, off.getMessage)
                             )
                           )
+                        case off: PoolSupervisor.AzureAccountRequired =>
+                          Left(
+                            (
+                              StatusCode.BadRequest,
+                              ErrorResponse(
+                                PoolSupervisor.AzureAccountRequiredCode,
+                                off.getMessage
+                              )
+                            )
+                          )
                         case off: PoolSupervisor.TenantDisabledOff =>
                           Left(
                             (
@@ -481,6 +491,18 @@ final class PoolHandlers(
                             (
                               StatusCode.BadRequest,
                               ErrorResponse(PoolSupervisor.LocalFilesOffCode, off.getMessage)
+                            )
+                          )
+                        )
+                      case Left(off: PoolSupervisor.AzureAccountRequired) =>
+                        IO.pure(
+                          Left(
+                            (
+                              StatusCode.BadRequest,
+                              ErrorResponse(
+                                PoolSupervisor.AzureAccountRequiredCode,
+                                off.getMessage
+                              )
                             )
                           )
                         )

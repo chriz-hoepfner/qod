@@ -28,6 +28,8 @@ object SupervisorErrorHttp:
       Some(StatusCode.Conflict -> ErrorResponse("data_path_taken", m))
     case SupervisorError.LocalFilesOff(m) =>
       Some(StatusCode.BadRequest -> ErrorResponse(PoolSupervisor.LocalFilesOffCode, m))
+    case SupervisorError.AzureAccountRequired(m) =>
+      Some(StatusCode.BadRequest -> ErrorResponse(PoolSupervisor.AzureAccountRequiredCode, m))
     case SupervisorError.DefaultDatabaseMismatch(m) =>
       Some(
         StatusCode.BadRequest -> ErrorResponse(

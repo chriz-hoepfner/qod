@@ -363,7 +363,8 @@ STORE_SECRETS = {"QOD_S3_ACCESS_KEY_ID": "fake-key-id", "QOD_S3_SECRET_ACCESS_KE
                  "QOD_AZURE_CONNECTION_STRING": "fake-azure", "QOD_GCS_KEY_ID": "fake-gcs-id",
                  "QOD_GCS_SECRET": "fake-gcs-secret"}
 STORE_ENV = {"QOD_S3_ENDPOINT": "fake-store:8333", "QOD_S3_REGION": "fake-region", "QOD_S3_URL_STYLE": "path",
-             "QOD_S3_USE_SSL": "false"}
+             "QOD_S3_USE_SSL": "false", "QOD_AZURE_ACCOUNT_NAME": "fakeacct",
+             "QOD_AZURE_CREDENTIAL_CHAIN": "workload_identity"}
 
 
 def _clear_store_env(monkeypatch):
@@ -474,7 +475,8 @@ def test_the_start_says_nothing_without_store_variables(tmp_path, monkeypatch, c
 
 def test_cloud_setting_keys_are_pinned_by_name():
     # NodeSecretFiles.CloudSettingKeys on the manager (NodeSecretFilesSpec pins the same list).
-    assert fleet_join._CLOUD_SETTING_KEYS == ("QOD_S3_ENDPOINT", "QOD_S3_REGION", "QOD_S3_URL_STYLE", "QOD_S3_USE_SSL")
+    assert fleet_join._CLOUD_SETTING_KEYS == ("QOD_S3_ENDPOINT", "QOD_S3_REGION", "QOD_S3_URL_STYLE", "QOD_S3_USE_SSL",
+                                           "QOD_AZURE_ACCOUNT_NAME", "QOD_AZURE_CREDENTIAL_CHAIN")
     assert not set(fleet_join._CLOUD_SETTING_KEYS) & set(fleet_join._SECRET_KEYS)
 
 

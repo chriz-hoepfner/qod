@@ -332,6 +332,11 @@ object Main extends IOApp with LazyLogging:
     BootPreflight.checkNodeFiles(mgrCfg0.nodeFiles, mgrCfg0.tenantFiles).left.foreach(sys.error)
     // The seeded accounts are tenant-less: only kind admin makes them superusers.
     BootPreflight.checkAdminKind(mgrCfg0.admin.kind).left.foreach(sys.error)
+    // The Azure credential chain the nodes receive, and a default data path it cannot sign.
+    BootPreflight
+      .checkAzureStore(env, mgrCfg0.defaultMetastore.dataPath)
+      .left
+      .foreach(sys.error)
     // Then an empty FlightSQL auth chain: the edge and the Quack front door would refuse every
     // client.
     BootPreflight.checkEdgeAuthAvailable(authCfg).left.foreach(msg => sys.error(msg))

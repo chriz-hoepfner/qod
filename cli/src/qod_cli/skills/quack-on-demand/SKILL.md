@@ -1438,6 +1438,13 @@ its own bucket with its own keys, and its nodes hold no secret of the manager's
 - `gs://`: `gcs_hmac_key_id`, `gcs_hmac_secret`.
 - `az://` / `azure://` / `abfss://`: `azure_account`, `azure_account_key`.
 
+With no keys of its own and no `QOD_AZURE_CONNECTION_STRING`, an Azure data path can sign with the
+instance's identity: set `QOD_AZURE_CREDENTIAL_CHAIN` (`workload_identity` on AKS, `managed_identity`
+on a VM) and `QOD_AZURE_ACCOUNT_NAME` on the manager, then restart the nodes. On AKS also set
+`QOD_K8S_AZURE_WORKLOAD_IDENTITY=true` (chart: `azure.workloadIdentity.enabled`). A path like
+`az://<container>/` names no storage account and needs `QOD_AZURE_ACCOUNT_NAME`: without it boot
+refuses such a default path and a database on one answers `azure_account_required`.
+
 ```bash
 # Create a database that authenticates its own bucket, distinct from the
 # manager-wide default credentials.
@@ -2605,10 +2612,13 @@ so set them on the `qod fleet join` unit when needed:
 `SSL_CERT_FILE`. Anything else exported on the join process never reaches a node.
 
 Servers hold no storage keys: the manager sends its own default-store settings and keys (`QOD_S3_*`,
-`QOD_AZURE_CONNECTION_STRING`, `QOD_GCS_*`) in each assignment, for a node whose database has no store of
-its own. `qod fleet join` ignores any `QOD_S3_*` / `QOD_AZURE_*` / `QOD_GCS_*` in its own environment and
+`QOD_AZURE_CONNECTION_STRING`, `QOD_AZURE_ACCOUNT_NAME`, `QOD_AZURE_CREDENTIAL_CHAIN`, `QOD_GCS_*`) in each
+assignment, for a node whose database has no store of its own. With the Azure credential chain a fleet
+node gets none of the server's `AZURE_*`, so only the Azure VM's managed identity (`managed_identity`) or
+the join user's `az` login (`cli`, development only) can sign there. `qod fleet join` ignores any `QOD_S3_*` / `QOD_AZURE_*` / `QOD_GCS_*` in its own environment and
 warns once at start: remove them. When servers reach the store at another address than the manager, set
-`QOD_FLEET_NODE_S3_ENDPOINT` (host:port) on the manager. Every HA replica must hold the same `QOD_S3_*`. A
+`QOD_FLEET_NODE_S3_ENDPOINT` (host:port) on the manager. Every HA replica must hold the same `QOD_S3_*`
+and `QOD_AZURE_*`. A
 rotated key reaches a server on its next heartbeat; restart the nodes for it to apply.
 
 - `qod fleet servers` lists servers with liveness (reachable / unreachable / dead) and the node they run.

@@ -131,7 +131,8 @@ _CLOUD_CRED_KEYS = _SECRET_KEYS[11:]
 # The default store's non-secret settings, taken from an assignment's storeEnv and laid over the
 # node's environment: same list as NodeSecretFiles.CloudSettingKeys on the manager
 # (NodeSecretFilesSpec pins it). An assignment's storeSecrets give only _CLOUD_CRED_KEYS files.
-_CLOUD_SETTING_KEYS = ("QOD_S3_ENDPOINT", "QOD_S3_REGION", "QOD_S3_URL_STYLE", "QOD_S3_USE_SSL")
+_CLOUD_SETTING_KEYS = ("QOD_S3_ENDPOINT", "QOD_S3_REGION", "QOD_S3_URL_STYLE", "QOD_S3_USE_SSL",
+                       "QOD_AZURE_ACCOUNT_NAME", "QOD_AZURE_CREDENTIAL_CHAIN")
 # An assignment's env is a tenant-db's metastore, tenant-admin input: only the keys the spawn script
 # reads from its environment are laid over the node's environment, and only the metastore's own
 # secrets below become files. Any other name (BASH_ENV, which bash expands before running the

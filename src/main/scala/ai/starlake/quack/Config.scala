@@ -58,7 +58,13 @@ final case class K8sConfig(
       description =
         "Pod-level runAsUser/fsGroup applied to spawned node pods. A pod template's own securityContext.runAsUser (if set) wins over this default."
     )
-    runAsUser: Long = 1000L
+    runAsUser: Long = 1000L,
+    @field @ConfigField(
+      envVar = "QOD_K8S_AZURE_WORKLOAD_IDENTITY",
+      description =
+        "Label azure.workload.identity/use=true the node pods whose database signs its Azure data path through the credential chain (QOD_AZURE_CREDENTIAL_CHAIN or QOD_AZURE_ACCOUNT_NAME set, no QOD_AZURE_CONNECTION_STRING, no keys of its own), so the AKS webhook mounts QOD_K8S_SERVICE_ACCOUNT's federated Azure token. The label alone opts nothing in. It applies to pods created after the change: restart the nodes."
+    )
+    azureWorkloadIdentity: Boolean = false
 )
 
 final case class AdminConfig(

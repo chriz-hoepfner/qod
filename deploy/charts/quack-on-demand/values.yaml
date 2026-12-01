@@ -177,7 +177,10 @@ networkPolicy:
     port: 5432
   # Object store (S3 / GCS / R2 / Azure Blob) DuckLake reads/writes parquet
   # to. Empty cidrs = allow 443 everywhere (tighten in prod to your storage
-  # provider's published IP ranges).
+  # provider's published IP ranges). With azure.workloadIdentity, node pods
+  # also need 443 to the Entra ID token authority (AzureActiveDirectory service
+  # tag; login.microsoftonline.com on the public cloud): add it here or in
+  # extraEgress. IMDS (169.254.169.254:80) stays closed to node pods.
   objectStore:
     cidrs: []
   # Peers allowed to reach the manager's REST/UI (20900), FlightSQL
@@ -273,6 +276,38 @@ s3:
   existingSecret: ""
   existingSecretAccessKeyKey: s3AccessKey
   existingSecretSecretKeyKey: s3SecretKey
+
+# --- Azure Blob / ADLS Gen2 through the pod's identity ------------------------
+# For a storage.dataPath of az://, azure:// or abfss://: the nodes sign it with
+# the service account's Azure identity (AKS Workload Identity), no account key.
+# The manager signs nothing (its DuckLake init reads no data file). Prereqs:
+# the cluster's OIDC issuer and the workload identity webhook; a user-assigned
+# identity with "Storage Blob Data Contributor" on a container that holds QoD
+# data only; a federated credential for
+# system:serviceaccount:<namespace>:<serviceAccount name>; and
+# serviceAccount.annotations."azure.workload.identity/client-id" set to the
+# identity's client id. See README, "Azure Blob with Workload Identity".
+# Either accountName or credentialChain (or workloadIdentity.enabled, which
+# implies workload_identity) turns the chain on for every Azure data path that
+# has no keys of its own, unless the manager holds QOD_AZURE_CONNECTION_STRING.
+azure:
+  # Storage account name (3-24 lowercase letters or digits). Required when the
+  # chain is on and a data path names no account: az://<container>/,
+  # azure://<container>/, abfss://<container>/ (the chart refuses to render
+  # otherwise). A fully qualified path names it itself:
+  # az://<account>.blob.core.windows.net/<container>/ or
+  # abfss://<container>@<account>.dfs.core.windows.net/.
+  accountName: ""
+  # The azure extension's credential chain, ';'-separated tokens of cli,
+  # managed_identity, workload_identity, env, default. Empty =
+  # workload_identity whenever the chain is on (workloadIdentity.enabled or
+  # accountName set). Leave managed_identity and default out on AKS: they fall
+  # back to IMDS and the node pool's identity.
+  credentialChain: ""
+  workloadIdentity:
+    # Labels azure.workload.identity/use=true the node pods whose database
+    # signs through the chain, so the webhook mounts the federated token.
+    enabled: false
 
 # --- Admin credentials -------------------------------------------------------
 # REQUIRED: admin.password or admin.existingSecret (the chart refuses to render

@@ -309,6 +309,45 @@ CREATE OR REPLACE SECRET quack_azure (
   SCOPE [$dataScopes]
 );
 "@
+    } elseif ([string]::IsNullOrEmpty($objectStoreSql) -and -not ([string]::IsNullOrEmpty($env:QOD_AZURE_CREDENTIAL_CHAIN) -and [string]::IsNullOrEmpty($env:QOD_AZURE_ACCOUNT_NAME))) {
+      # No connection string, and the operator opted in (either variable set): the instance's own
+      # identity signs (a VM's managed identity, workload identity), as in spawn-quack-node.sh.
+      # Same rules as AzureCredentialChain on the manager; \z, as $ matches before a final newline.
+      $azTok = '(cli|managed_identity|workload_identity|env|default)'
+      $azChain = [Environment]::GetEnvironmentVariable('QOD_AZURE_CREDENTIAL_CHAIN')
+      if ([string]::IsNullOrEmpty($azChain)) { $azChain = 'workload_identity' }
+      if ($azChain -cnotmatch "^$azTok(;$azTok)*\z") {
+        [Console]::Error.WriteLine("ERROR: QOD_AZURE_CREDENTIAL_CHAIN must be ';'-separated tokens of cli, managed_identity, workload_identity, env, default.")
+        Exit-Spawn 1
+      }
+      $azAccount = [Environment]::GetEnvironmentVariable('QOD_AZURE_ACCOUNT_NAME')
+      $accountLine = ''
+      if (-not [string]::IsNullOrEmpty($azAccount)) {
+        if ($azAccount -cnotmatch '^[a-z0-9]{3,24}\z') {
+          [Console]::Error.WriteLine("ERROR: QOD_AZURE_ACCOUNT_NAME must be 3 to 24 lowercase letters or digits.")
+          Exit-Spawn 1
+        }
+        $accountLine = "`n  ACCOUNT_NAME '$(Sql-Quote $azAccount)',"
+      }
+      # A path whose authority (between :// and the first /) holds no '.' names no storage
+      # account: the azure extension then reads the account from the secret, and with none it
+      # throws an internal error at the first data read that invalidates the whole database.
+      $azRest = $dataPath.Substring($dataPath.IndexOf('://') + 3)
+      $azAuthority = $azRest.Split('/')[0]
+      if ([string]::IsNullOrEmpty($azAccount) -and -not $azAuthority.Contains('.')) {
+        [Console]::Error.WriteLine("ERROR: this database's Azure data path names no storage account: set QOD_AZURE_ACCOUNT_NAME, or use a fully qualified path (az://<account>.blob.core.windows.net/<container>/ or abfss://<container>@<account>.dfs.core.windows.net/).")
+        Exit-Spawn 1
+      }
+      $dataScopes = Get-DataScopes
+      $storageSql += @"
+
+CREATE OR REPLACE SECRET quack_azure (
+  TYPE azure,
+  PROVIDER credential_chain,
+  CHAIN '$(Sql-Quote $azChain)',$accountLine
+  SCOPE [$dataScopes]
+);
+"@
     }
     break
   }

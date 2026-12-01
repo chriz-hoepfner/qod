@@ -75,6 +75,7 @@ class KubernetesQuackBackendSpec
       "QOD_S3_REGION"            -> "us-east-1",
       "QOD_S3_URL_STYLE"         -> "path",
       "QOD_S3_USE_SSL"           -> "false",
+      "QOD_AZURE_ACCOUNT_NAME"   -> "acct",
       // Unrelated env var that must NOT be copied through.
       "PATH" -> "/usr/bin"
     )
@@ -123,6 +124,7 @@ class KubernetesQuackBackendSpec
     env.get("QOD_S3_REGION") shouldBe Some("us-east-1")
     env.get("QOD_S3_URL_STYLE") shouldBe Some("path")
     env.get("QOD_S3_USE_SSL") shouldBe Some("false")
+    env.get("QOD_AZURE_ACCOUNT_NAME") shouldBe Some("acct")
     env.contains("PATH") shouldBe false
 
   // SEC-1: the object-store settings are the manager's own. A tenant-db's metastore (tenant-admin

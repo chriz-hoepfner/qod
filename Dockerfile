@@ -215,8 +215,8 @@ USER quack
 # ~/.duckdb (owned by it, no `chown -R` layer), so nothing is downloaded at run time: under a
 # read-only root filesystem or with no outbound network a download fails, and a hanging one keeps
 # every node from starting. Nodes: ducklake, postgres, quack, httpfs, aws, and avro, which the spawn
-# script INSTALLs at every node start. The manager's DuckLake initializer: ducklake,
-# postgres_scanner (the same file as postgres) and httpfs. One statement per line: the CLI skips
+# script INSTALLs at every node start, and azure for an Azure data path. The manager's DuckLake
+# initializer: ducklake, postgres_scanner (the same file as postgres), httpfs and azure. One statement per line: the CLI skips
 # the rest of a line after a failing statement. The check below fails the build on a missing one.
 RUN <<EOF
 set -eu
@@ -227,9 +227,10 @@ INSTALL quack;
 INSTALL httpfs;
 INSTALL aws;
 INSTALL avro;
+INSTALL azure;
 SQL
 installed="$(duckdb -noheader -list -c "SELECT extension_name FROM duckdb_extensions() WHERE installed AND install_mode <> 'STATICALLY_LINKED' ORDER BY 1")"
-for e in avro aws ducklake httpfs postgres_scanner quack; do
+for e in avro aws azure ducklake httpfs postgres_scanner quack; do
   echo "$installed" | grep -qx "$e" || { echo "extension $e is not installed" >&2; exit 1; }
 done
 EOF

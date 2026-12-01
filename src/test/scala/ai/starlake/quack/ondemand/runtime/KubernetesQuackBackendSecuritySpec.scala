@@ -30,7 +30,11 @@ class KubernetesQuackBackendSecuritySpec
   private val ns    = "default"
   private val image = "starlakeai/quack:test"
 
-  private def makeBackend(podTemplateEnabled: Boolean = false): KubernetesQuackBackend =
+  private def makeBackend(
+      podTemplateEnabled: Boolean = false,
+      azureWorkloadIdentity: Boolean = false,
+      env: Map[String, String] = Map.empty
+  ): KubernetesQuackBackend =
     new KubernetesQuackBackend(
       client = server.getClient,
       namespace = ns,
@@ -40,8 +44,9 @@ class KubernetesQuackBackendSecuritySpec
       startupTimeoutSec = 5,
       readPodReady = _ => true,
       // Deterministic: the test JVM's own QOD_S3_* must not leak into the node-env Secret.
-      readEnv = _ => None,
+      readEnv = env.get,
       podTemplateEnabled = podTemplateEnabled,
+      azureWorkloadIdentity = azureWorkloadIdentity,
       nodeKeys = ai.starlake.quack.edge.authz.NodeKeys.ephemeral(),
       nodeAuthzLimits = ai.starlake.quack.NodeAuthzLimitsConfig(),
       nodeFiles = ai.starlake.quack.NodeFilesConfig()
@@ -54,6 +59,11 @@ class KubernetesQuackBackendSecuritySpec
     metastore = Map.empty,
     s3 = Map.empty
   )
+
+  private val Chain = Map("QOD_AZURE_CREDENTIAL_CHAIN" -> "workload_identity")
+
+  private val azureSpec =
+    baseSpec.copy(metastore = Map("dataPath" -> "az://acct.blob.core.windows.net/c/lake/"))
 
   "start" should "apply the default security posture to node pods" in:
     val backend = makeBackend()
@@ -72,6 +82,69 @@ class KubernetesQuackBackendSecuritySpec
 
     c.getVolumeMounts.asScala.map(_.getMountPath) should contain allOf ("/tmp", "/duckdb-tmp")
     pod.getSpec.getVolumes.asScala.map(_.getName) should contain allOf ("tmp", "duckdb-tmp")
+
+  it should "label a node pod for Azure workload identity when asked, keeping no API token" in:
+    val tmpl =
+      """apiVersion: v1
+        |kind: Pod
+        |metadata:
+        |  labels:
+        |    team: data
+        |spec:
+        |  automountServiceAccountToken: true
+        |  containers:
+        |    - name: quack
+        |      image: placeholder""".stripMargin
+    val backend = makeBackend(podTemplateEnabled = true, azureWorkloadIdentity = true, env = Chain)
+    List(
+      azureSpec.copy(nodeId = "quack-sec-wi"),
+      azureSpec.copy(nodeId = "quack-sec-wi-tmpl", podTemplateYaml = Some(tmpl))
+    ).foreach { spec =>
+      backend.start(spec).unsafeRunSync()
+      val pod = server.getClient.pods.inNamespace(ns).withName(spec.nodeId).get()
+      withClue(spec.nodeId) {
+        pod.getMetadata.getLabels.get(KubernetesQuackBackend.AzureWorkloadIdentityLabel) shouldBe
+          "true"
+        pod.getSpec.getAutomountServiceAccountToken shouldBe false
+      }
+    }
+
+  it should "carry no Azure workload identity label by default" in:
+    makeBackend().start(baseSpec.copy(nodeId = "quack-sec-nowi")).unsafeRunSync()
+    val pod = server.getClient.pods.inNamespace(ns).withName("quack-sec-nowi").get()
+    pod.getMetadata.getLabels.containsKey("azure.workload.identity/use") shouldBe false
+
+  it should "label only the pods whose database signs through the chain" in:
+    val withFlag = makeBackend(azureWorkloadIdentity = true, env = Chain)
+    val cases    = List(
+      // Not on Azure: no identity needed.
+      baseSpec.copy(
+        nodeId = "quack-sec-wi-s3",
+        metastore = Map("dataPath" -> "s3://b/lake/")
+      ) -> withFlag,
+      // Its own keys sign the path.
+      azureSpec.copy(nodeId = "quack-sec-wi-own", objectStoreSql = "CREATE SECRET own (...)") ->
+        withFlag,
+      // The manager's connection string signs it.
+      azureSpec.copy(nodeId = "quack-sec-wi-cs") -> makeBackend(
+        azureWorkloadIdentity = true,
+        env = Chain + ("QOD_AZURE_CONNECTION_STRING" -> "AccountName=a;AccountKey=k")
+      ),
+      // The chain is off.
+      azureSpec.copy(nodeId = "quack-sec-wi-off") -> makeBackend(azureWorkloadIdentity = true),
+      // The flag is off.
+      azureSpec.copy(nodeId = "quack-sec-wi-noflag") -> makeBackend(env = Chain)
+    )
+    cases.foreach { (spec, backend) =>
+      backend.start(spec).unsafeRunSync()
+      val pod = server.getClient.pods.inNamespace(ns).withName(spec.nodeId).get()
+      withClue(spec.nodeId)(
+        pod.getMetadata.getLabels.containsKey(
+          KubernetesQuackBackend.AzureWorkloadIdentityLabel
+        ) shouldBe
+          false
+      )
+    }
 
   it should "honor a custom runAsUser on the backend" in:
     val backend = new KubernetesQuackBackend(

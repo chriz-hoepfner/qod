@@ -67,6 +67,11 @@ final class KubernetesQuackBackend(
     // Pod-level runAsUser/fsGroup for the default security posture (see buildPod). A pod template's
     // own securityContext.runAsUser (if set) wins over this default.
     runAsUser: Long = 1000L,
+    // k8s.azureWorkloadIdentity (QOD_K8S_AZURE_WORKLOAD_IDENTITY): label the pods whose database
+    // signs through the credential chain (signsThroughChain) for the AKS workload identity
+    // webhook, which mounts the service account's federated token and sets AZURE_* for the azure
+    // extension (AzureCredentialChain).
+    azureWorkloadIdentity: Boolean = false,
     // Bound on stop()'s wait for the pod object to actually disappear (and on start()'s
     // poll for a Terminating twin to clear before retrying a 409'd create).
     stopTimeoutSec: Int = 60,
@@ -121,7 +126,25 @@ final class KubernetesQuackBackend(
     // Manager calls then round-robin across pods with mismatching auth
     // tokens, producing intermittent "Authentication failed".
     m.put("quack-node-id", spec.nodeId)
+    if signsThroughChain(spec) then m.put(KubernetesQuackBackend.AzureWorkloadIdentityLabel, "true")
     m
+
+  /** Whether `spec`'s node signs its data path with the instance's identity, so needs the workload
+    * identity webhook's token: the flag is on, its database's path is on Azure, it holds no keys of
+    * its own and the manager no connection string, and the chain is on. The spawn scripts decide
+    * the same way whether to create the chain secret. Branch, maintenance and merge nodes carry
+    * their database's path and keys, so they follow it. Any other pod gets no Azure identity and
+    * does not depend on the webhook.
+    */
+  private def signsThroughChain(spec: NodeSpec): Boolean =
+    azureWorkloadIdentity &&
+      AzureCredentialChain.isAzurePath(spec.metastore.getOrElse("dataPath", "")) &&
+      spec.objectStoreSql.isEmpty &&
+      !readEnv(AzureCredentialChain.ConnectionStringEnv).exists(_.nonEmpty) &&
+      AzureCredentialChain.enabled(
+        readEnv(AzureCredentialChain.ChainEnv),
+        readEnv(AzureCredentialChain.AccountEnv)
+      )
 
   private def buildPod(spec: NodeSpec, token: String): Pod =
     val envs = new java.util.ArrayList[EnvVar]()
@@ -1129,6 +1152,9 @@ final class KubernetesQuackBackend(
 end KubernetesQuackBackend
 
 object KubernetesQuackBackend:
+
+  /** The pod label the AKS workload identity webhook acts on. */
+  val AzureWorkloadIdentityLabel: String = "azure.workload.identity/use"
 
   /** Prefix of the per-pool Secret holding the sensitive metastore values. */
   val NodeEnvSecretPrefix: String = "qod-nodeenv"

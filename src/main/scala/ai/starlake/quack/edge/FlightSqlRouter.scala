@@ -1680,6 +1680,8 @@ final class FlightSqlRouter(
         supervisor.resumePool(poolKey, "query").attempt.flatMap {
           case Right(Left(SupervisorError.LocalFilesOff(_))) =>
             IO.pure(Left(RouterFailure.BadRequest(FlightSqlRouter.CannotWakeLocalFilesOff)))
+          case Right(Left(SupervisorError.AzureAccountRequired(_))) =>
+            IO.pure(Left(RouterFailure.BadRequest(FlightSqlRouter.CannotWakeAzureAccount)))
           case _ => IO.monotonic.flatMap(now => poll(now + resumeHoldTimeout))
         }
       case Some(_) =>
@@ -2060,6 +2062,15 @@ object FlightSqlRouter:
     "this pool cannot wake: its database's data path is on the local file system, and " +
       s"${ai.starlake.quack.NodeFilesConfig.AllowLocalEnv}=false turns local files off on every " +
       "node. An administrator can move its data to object storage or unset the setting"
+
+  /** [[CannotWakeLocalFilesOff]] for a database whose Azure data path no node could sign: the
+    * credential chain is on with no storage account and the path names none.
+    */
+  val CannotWakeAzureAccount: String =
+    "this pool cannot wake: its database's Azure data path names no storage account and " +
+      s"${ai.starlake.quack.ondemand.runtime.AzureCredentialChain.ChainEnv} is set with no " +
+      s"${ai.starlake.quack.ondemand.runtime.AzureCredentialChain.AccountEnv}. An administrator " +
+      "can set the account or use a fully qualified data path"
 
   /** Why a dry run for a superuser, the system or no principal was refused: a node admits the first
     * two without asking the decision endpoint, so the statement would run.

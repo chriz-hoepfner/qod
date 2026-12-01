@@ -12,6 +12,8 @@
 #   pgHost / pgPort / pgUser / dbName / schemaName / dataPath
 #                            - merged from defaultMetastore + spec.metastore
 #   QOD_S3_ENDPOINT / _REGION / _URL_STYLE / _USE_SSL - optional object-store settings
+#   QOD_AZURE_ACCOUNT_NAME / QOD_AZURE_CREDENTIAL_CHAIN - optional Azure credential chain
+#                              (with workload identity the webhook adds AZURE_* and a token mount)
 #   HTTP_PROXY / HTTPS_PROXY           - optional egress proxy
 #
 # The DuckDB CLI only serves the build: it pre-installs the node's extensions. The image ships
@@ -84,6 +86,10 @@ install -m 0755 "/tmp/qod-node-binaries/$PLATFORM/qod-node" /opt/qod-node/bin/qo
 # Pre-install the runtime extensions so the pod needs no outbound internet on first ATTACH.
 mkdir -p /opt/duckdb-extensions
 HOME=/opt/duckdb-extensions duckdb -c "INSTALL ducklake; INSTALL postgres; INSTALL quack; INSTALL httpfs; INSTALL aws;"
+# azure on its own: an Azure data path loads it at node start, where the root filesystem is read-only.
+HOME=/opt/duckdb-extensions duckdb -c "INSTALL azure;"
+HOME=/opt/duckdb-extensions duckdb -noheader -list -c "SELECT extension_name FROM duckdb_extensions() WHERE installed AND extension_name = 'azure'" | grep -qx azure \
+  || { echo "extension azure is not installed" >&2; exit 1; }
 chmod -R a+rX /opt/duckdb-extensions
 EOF
 

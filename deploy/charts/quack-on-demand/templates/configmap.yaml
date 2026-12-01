@@ -96,3 +96,11 @@ data:
   QOD_S3_URL_STYLE:   {{ .Values.s3.urlStyle  | quote }}
   QOD_S3_USE_SSL:     {{ .Values.s3.useSsl    | quote }}
   {{- end }}
+  {{- if .Values.azure }}
+  # ---- Azure Blob through the pod's identity (no account key) --------------
+  # Forwarded to node pods like the s3 settings; see values.yaml `azure`.
+  QOD_AZURE_ACCOUNT_NAME:          {{ .Values.azure.accountName | default "" | quote }}
+  # workloadIdentity.enabled with no chain opts the nodes in with workload_identity.
+  QOD_AZURE_CREDENTIAL_CHAIN:      {{ include "qod.azureChain" . | quote }}
+  QOD_K8S_AZURE_WORKLOAD_IDENTITY: {{ eq (include "qod.azureWorkloadIdentity" .) "true" | quote }}
+  {{- end }}

@@ -404,6 +404,28 @@ object BootPreflight extends LazyLogging:
       "QOD_NODE_ALLOW_LOCAL_FILES=false (quack-on-demand.nodeFiles.allowLocal) turns local files " +
       "off on every node: no node could read a tenant's local folder. Unset one of the two."
 
+  /** The Azure credential-chain settings (`AzureCredentialChain`), read from the manager's
+    * environment: every node gets the same values, and DuckDB would accept a bad chain at CREATE
+    * and fail only at a node's first read. Also refuses a default data path (`dataPath`, which
+    * every database naming none derives its own from) that names no storage account while the chain
+    * is on with no account: the azure extension would then invalidate a node's DuckDB at its first
+    * data read. Every problem found is named, never a value.
+    */
+  def checkAzureStore(
+      readEnv: String => Option[String],
+      dataPath: String
+  ): Either[String, Unit] =
+    import ai.starlake.quack.ondemand.runtime.AzureCredentialChain as A
+    val problems =
+      A.chainError(readEnv(A.ChainEnv)).toList ++ A.accountError(readEnv(A.AccountEnv)).toList ++
+        A.accountMissing(dataPath, ownStore = false, readEnv)
+          .map(m =>
+            s"the default data path (QOD_DUCKLAKE_DATA_PATH), which databases naming none derive " +
+              s"theirs from: $m. Fix: ${A.AccountMissingFixes.mkString("; or ")}"
+          )
+          .toList
+    if problems.isEmpty then Right(()) else Left(problems.mkString("; "))
+
   /** Refuses a seeded admin kind that would not make a superuser: the seeded accounts have no
     * tenant, and a tenant-less account is a superuser only with kind `admin` (issue #274). Reads
     * the configuration alone, before any socket opens.

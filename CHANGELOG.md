@@ -15,6 +15,24 @@
 
 ### Added
 
+- **Azure Blob / ADLS Gen2 through the instance's identity.** An `az://`, `azure://` or `abfss://`
+  data path can sign with no account key: set `QOD_AZURE_CREDENTIAL_CHAIN` (the azure extension's
+  chain, `;`-separated `cli`, `managed_identity`, `workload_identity`, `env`, `default`;
+  `workload_identity` when it is empty and `QOD_AZURE_ACCOUNT_NAME` is set) or
+  `QOD_AZURE_ACCOUNT_NAME`, and every node whose database has no keys of its own signs the data
+  path with `PROVIDER credential_chain`, scoped to that path and its branches. The manager signs
+  nothing: its DuckLake init reads no data file. On AKS, `QOD_K8S_AZURE_WORKLOAD_IDENTITY=true`
+  (chart: `azure.workloadIdentity.enabled`) labels the node pods that sign through the chain for the
+  workload identity webhook; the chart's README walks through the identity, the federated credential
+  and the known limits. Opt-in: with neither variable set, nothing changes. A
+  `QOD_AZURE_CONNECTION_STRING` still wins, and a database with its own keys signs with those. Boot
+  refuses a chain outside those tokens, an account name that is not 3 to 24 lowercase letters or
+  digits, and a default data path that names no storage account (`az://<container>/`) while the
+  chain has no account; such a database is refused at create (`400 azure_account_required`) and
+  blocked at boot, as the azure extension would otherwise invalidate a node's DuckDB at its first
+  read. The manager and node images now ship the azure extension, which a node pod's read-only
+  root filesystem could not download at start.
+
 - **Modules can link the admin console to their own pages.** `ManagerModule.consoleLinks` (empty
   by default) lists `ConsoleLink(id, label, href, audience)`: the console shows each link at the
   top of its sidebar to its audience (`Tenant`, a tenant's admins and users; `Staff`, platform
