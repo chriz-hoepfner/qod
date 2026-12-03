@@ -13,6 +13,7 @@
 
 #include "authz.hpp"
 #include "build_info.hpp"
+#include "credential_refresh.hpp"
 #include "duckdb.hpp"
 #include "extra_extensions.hpp"
 #include "functions_list.hpp"
@@ -222,6 +223,27 @@ int Serve(const NodeOptions &options) {
 		RunStrict(con, "SET GLOBAL disabled_optimizers = " + QuoteLiteral(restored), "disabling remote_pushdown");
 		std::cerr << "[qod-node] the init SQL dropped " << kDisabledOptimizer
 		          << " from disabled_optimizers: disabled again" << std::endl;
+	}
+
+	// The init SQL created the node's secrets and then turned external access off, after which the
+	// credential_chain provider refuses to refresh any of them: qod-node keeps those created with
+	// REFRESH 'auto' fresh itself, through a private database (credential_refresh.hpp).
+	std::unique_ptr<CredentialRefresher> refresher;
+	auto chain_secrets = FindChainSecrets(*db.instance);
+	if (!chain_secrets.empty()) {
+		auto directory = RunStrict(con, "SELECT current_setting('extension_directory')", "reading extension_directory");
+		auto directory_chunk = directory->FetchRaw();
+		auto directory_value = directory_chunk && directory_chunk->size() > 0 ? directory_chunk->GetValue(0, 0)
+		                                                                       : duckdb::Value();
+		for (auto &secret : chain_secrets) {
+			std::cerr << "[qod-node] refreshing the credentials of secret '" << secret.name.GetIdentifierName()
+			          << "' before they expire" << std::endl;
+		}
+		refresher = std::make_unique<CredentialRefresher>(
+		    *db.instance, std::move(chain_secrets),
+		    PrivateDatabaseResolver(options.extensions, directory_value.IsNull() ? "" : directory_value.ToString()),
+		    SystemNowMs);
+		refresher->Start();
 	}
 
 	// After the init SQL, so nothing it ran can replace the screen.

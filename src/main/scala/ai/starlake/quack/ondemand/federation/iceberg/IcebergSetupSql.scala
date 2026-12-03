@@ -184,12 +184,12 @@ object IcebergSetupSql:
     * keeps those credentials until it restarts: with temporary credentials (an ECS task role, an
     * instance profile, SSO, a `credential_process`) every catalog call and read fails with "The
     * security token included in the request is expired" once they expire. With it the aws extension
-    * stores the secret's options in `refresh_info`, which the iceberg extension's SigV4 signer
-    * (catalog calls, at most every 300 s) and httpfs (data reads, on an auth error) replay to run
-    * the chain again. Static keys (`config`) get no `REFRESH`: they have nothing to renew, and
-    * `refresh_info` would hold the key values. Residual (DuckDB 2.0.1): the renewed secret is
-    * written in the transaction of the statement that triggered it, so a statement that then fails
-    * for another reason rolls it back, and the signer tries again only 300 s later.
+    * stores the secret's options in `refresh_info`, and qod-node renews the secret from them 15 min
+    * before its credentials expire (native/qod-node/src/credential_refresh.cpp). The iceberg
+    * extension's SigV4 signer and httpfs would replay them through the provider themselves, which
+    * the aws extension refuses once the node's init SQL turned external access off. Static keys
+    * (`config`) get no `REFRESH`: they have nothing to renew, and `refresh_info` would hold the key
+    * values.
     */
   private def awsParams(cfg: IcebergRestConfig): List[String] =
     val creds = cfg.awsCredentials match
