@@ -301,7 +301,7 @@ void TestRefreshSchedule() {
 	Expect(KeyOf(*db.instance, "qod_fake", "key_id") == "K3", "the secret carries the rotated keys");
 }
 
-void TestNoCredentials() {
+void TestNoCredentialsForSecretWithKeys() {
 	duckdb::DuckDB db(nullptr);
 	Register(*db.instance, "qod_fake", "K1", kExpiry);
 	FakeClocks clocks;
@@ -312,12 +312,37 @@ void TestNoCredentials() {
 
 	Expect(refresher.RefreshDue() == 0 && chain.calls == 1, "a chain that hands out no credentials replaces nothing");
 	Expect(KeyOf(*db.instance, "qod_fake", "key_id") == "K1", "a chain without credentials keeps the current keys");
+	clocks.Advance(30 * kSecondMs);
+	Expect(refresher.RefreshDue() == 0 && chain.calls == 1,
+	       "a chain that handed out no credentials is not asked again within a minute");
+	clocks.Advance(31 * kSecondMs);
+	Expect(refresher.RefreshDue() == 0 && chain.calls == 2,
+	       "a chain that handed out no credentials for a secret with keys is asked again after a minute");
+	chain.keys["qod_fake"] = {"K2", kExpiry + kHourMs};
+	clocks.Advance(qod::kRefreshRetryMs + kSecondMs);
+	Expect(refresher.RefreshDue() == 1 && chain.calls == 3, "the chain's keys replace the secret once it has some");
+	Expect(KeyOf(*db.instance, "qod_fake", "key_id") == "K2", "the secret carries the chain's keys before K1 expires");
+}
+
+void TestNoCredentialsForSecretWithoutKeys() {
+	duckdb::DuckDB db(nullptr);
+	Register(*db.instance, "qod_fake", "", 0);
+	FakeClocks clocks;
+	FakeChain chain;
+	chain.keys["qod_fake"] = {"", 0};
+	qod::CredentialRefresher refresher(*db.instance, qod::FindChainSecrets(*db.instance), chain.Resolver(),
+	                                   clocks.Clocks());
+
+	clocks.Advance(qod::kRefreshWithoutExpiryMs);
+	Expect(refresher.RefreshDue() == 0 && chain.calls == 1,
+	       "a secret without keys is first refreshed after 15 min, and no credentials replace nothing");
 	clocks.Advance(qod::kRefreshRetryMs + kSecondMs);
 	Expect(refresher.RefreshDue() == 0 && chain.calls == 1,
-	       "a chain that handed out no credentials is not asked again after a minute");
+	       "a chain that handed out no credentials for a secret without keys is not asked again after a minute");
 	clocks.Advance(qod::kRefreshWithoutExpiryMs);
-	chain.keys["qod_fake"] = {"K2", kExpiry + kHourMs};
+	chain.keys["qod_fake"] = {"K1", kExpiry + kHourMs};
 	Expect(refresher.RefreshDue() == 1 && chain.calls == 2, "it is asked again after 15 min");
+	Expect(KeyOf(*db.instance, "qod_fake", "key_id") == "K1", "the secret carries the chain's first keys");
 }
 
 void TestExpiredAnswer() {
@@ -669,7 +694,8 @@ int RunRefresherChecks() {
 	TestStaticCopy();
 	TestFindChainSecrets();
 	TestRefreshSchedule();
-	TestNoCredentials();
+	TestNoCredentialsForSecretWithKeys();
+	TestNoCredentialsForSecretWithoutKeys();
 	TestExpiredAnswer();
 	TestShortLived();
 	TestClockSteps();

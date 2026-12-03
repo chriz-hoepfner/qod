@@ -360,10 +360,11 @@ bool CredentialRefresher::Apply(Tracked &entry, Resolution &resolution) {
 			throw std::runtime_error(resolution.error);
 		}
 		if (!resolution.fresh || Text(*resolution.fresh, "key_id").empty()) {
-			Schedule(entry, {kRefreshWithoutExpiryMs, std::nullopt});
+			auto next_try_ms = Text(*entry.expected, "key_id").empty() ? kRefreshWithoutExpiryMs : kRefreshRetryMs;
+			Schedule(entry, {next_try_ms, std::nullopt});
 			std::cerr << "[qod-node] cannot refresh the credentials of secret '" << name
 			          << "', keeping the current ones: the credential chain handed out no credentials, next try in "
-			          << kRefreshWithoutExpiryMs / 60000 << " min" << std::endl;
+			          << next_try_ms / 60000 << " min" << std::endl;
 			return false;
 		}
 		auto &fresh = *resolution.fresh;

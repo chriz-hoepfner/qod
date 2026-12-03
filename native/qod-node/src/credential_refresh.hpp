@@ -42,10 +42,12 @@ duckdb::unique_ptr<const duckdb::BaseSecret> StaticCopy(const duckdb::KeyValueSe
 
 //! Credentials are refreshed this long before they expire.
 constexpr int64_t kRefreshBeforeExpiryMs = 15 * 60 * 1000;
-//! A secret whose credentials name no expiry, or whose chain hands out none, is refreshed this often.
+//! A secret whose credentials name no expiry is refreshed this often, and so is a secret without
+//! credentials whose chain still hands out none.
 constexpr int64_t kRefreshWithoutExpiryMs = 15 * 60 * 1000;
-//! After a failed refresh, or when the source still hands out credentials due for a refresh, the
-//! next try comes at most this much later.
+//! After a failed refresh, after a chain handed out no credentials for a secret that has some (with
+//! VALIDATION 'none', a credential source that is down hands out none instead of failing), or when the
+//! source still hands out credentials due for a refresh, the next try comes at most this much later.
 constexpr int64_t kRefreshRetryMs = 60 * 1000;
 //! The shortest wait between two tries for one secret.
 constexpr int64_t kRefreshMinimumWaitMs = 1000;
